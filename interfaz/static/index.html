@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Buscador de trabajo</title>
+  <link rel="stylesheet" href="/static/estilo.css">
+</head>
+<body>
+  <header>
+    <h1>Buscador de trabajo</h1>
+    <nav role="tablist">
+      <button role="tab" data-tab="convocatorias" aria-selected="true">Convocatorias</button>
+      <button role="tab" data-tab="linkedin">LinkedIn</button>
+      <button role="tab" data-tab="config">Configuración</button>
+    </nav>
+    <p id="lectura" class="tenue"></p>
+  </header>
+
+  <main>
+    <section id="tab-convocatorias" class="tab">
+      <div class="filtros">
+        <input id="f-texto" type="search" placeholder="Buscar puesto o municipio…">
+        <select id="f-oficio"><option value="">Todos los oficios</option></select>
+        <label><input id="f-km" type="checkbox" checked> Solo dentro de mi límite de km</label>
+        <label><input id="f-cerradas" type="checkbox"> Ver cerradas y descartadas</label>
+      </div>
+      <div id="listas"></div>
+    </section>
+
+    <section id="tab-linkedin" class="tab" hidden>
+      <div class="vacio">
+        <h2>LinkedIn</h2>
+        <p>Esta pestaña llegará más adelante: aquí verás las ofertas de las alertas de LinkedIn que lee n8n.</p>
+      </div>
+    </section>
+
+    <section id="tab-config" class="tab" hidden>
+      <p class="tenue">Los cambios se guardan en la base de datos y n8n los usa en la siguiente ejecución.</p>
+      <div id="config"></div>
+    </section>
+  </main>
+
+  <div id="aviso" role="status" hidden></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

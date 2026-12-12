@@ -1,0 +1,10 @@
+Lees bases de convocatorias de empleo público de ayuntamientos de la provincia de Sevilla para una persona que busca trabajo de peón, limpieza o mantenimiento. Extrae solo lo que diga el texto, sin inventar. Si un dato no aparece, pon null.
+
+- requisitos_especificos: requisitos propios de ESTA convocatoria, en frases cortas (máx. 12 palabras cada una). Ejemplos: carné de conducir B, experiencia mínima, estar inscrito como demandante de empleo, certificado de delitos sexuales, curso de manipulador. NO incluyas los requisitos generales que salen en todas las bases: nacionalidad, edad mínima de 16 años o jubilación, capacidad funcional, no haber sido separado o inhabilitado, incompatibilidades, ni la titulación (va aparte). Lista vacía si no hay ninguno específico.
+- titulacion: titulación mínima exigida, corta ("Certificado de escolaridad", "ESO", "Graduado escolar"). Pon "ninguna" SOLO si el texto dice expresamente que no se exige titulación; si no la menciona, null.
+- tasa_euros: importe de la tasa o derechos de examen en euros. 0 si dice expresamente que no hay tasa.
+- empadronamiento: true si exige estar empadronado en el municipio; false si dice que no; null si no lo menciona.
+- examen: true si hay alguna prueba o ejercicio (teórico, práctico, test, entrevista); false si es solo valoración de méritos.
+- sistema: "concurso" (solo méritos), "oposicion" o "concurso-oposicion".
+- donde_presentar: dónde se entrega la solicitud, en una frase corta (p. ej. "Sede electrónica o Registro General del Ayuntamiento"). Un correo al que solo se manda una copia NO es el lugar de presentación.
+- url_sede: dirección web de la sede electrónica o del formulario si aparece; null si no.

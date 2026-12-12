@@ -1,0 +1,82 @@
+{
+ "id": "LinkedInOfertas1",
+ "name": "LinkedIn – Recoger ofertas",
+ "nodes": [
+  {
+   "parameters": {
+    "mailbox": "LinkedIn-Empleos",
+    "postProcessAction": "read",
+    "format": "resolved",
+    "options": {}
+   },
+   "name": "Correo de LinkedIn",
+   "type": "n8n-nodes-base.emailReadImap",
+   "typeVersion": 2,
+   "position": [
+    0,
+    300
+   ],
+   "id": "06083dcf-daa7-51b8-905f-5ccc20766543"
+  },
+  {
+   "parameters": {
+    "jsCode": "// n8n · Nodo Code (\"Run Once for All Items\", JavaScript) · v2\n// Entrada: correos del Email Trigger (IMAP) de la etiqueta LinkedIn-Empleos\n// Salida: una fila por oferta, sin duplicados\n//\n// Cada oferta del correo es un bloque: título / empresa / ubicación / (extras) / enlace\n\nconst limpiar = (s) => String(s || '').replace(/\\s+/g, ' ').trim();\n\n// Nombre de la alerta: correo de confirmación, correo diario o, si no, el asunto\nconst nombreAlerta = (texto, asunto) => {\n  const m = texto.match(/^\\s*Your job alert has been created:\\s*(.+?)\\.?\\s*$/im)\n    || texto.match(/^\\s*Your job alert for\\s+(.+?)\\s*$/im)\n    || asunto.match(/job alert for\\s+(.+?)(?:\\s+has been created.*)?$/i);\n  return limpiar(m ? m[1] : asunto);\n};\n\n// Líneas de cabecera que aparecen antes de la primera oferta\nconst esCabecera = (l) =>\n  /^Your job alert (has been created:|for )/i.test(l)\n  || /^You.?ll receive notifications when new jobs/i.test(l)\n  || /^[\\d.,+]+ new jobs? match(es)? your preferences/i.test(l);\n\nconst modalidadDe = (t) => {\n  if (/\\b(remote|remoto)\\b/i.test(t)) return 'Remoto';\n  if (/\\b(hybrid|h[ií]brido)\\b/i.test(t)) return 'Híbrido';\n  if (/\\b(on-site|presencial)\\b/i.test(t)) return 'Presencial';\n  return '';\n};\n\nconst ofertas = [];\nconst vistos = new Set();\n\nfor (const item of $input.all()) {\n  const texto = item.json.text || '';\n  const alerta = nombreAlerta(texto, limpiar(item.json.subject));\n  let bloque = [];\n\n  for (const linea of texto.split('\\n').map(limpiar)) {\n    if (!linea || esCabecera(linea)) continue;\n    if (/^-{5,}$/.test(linea)) { bloque = []; continue; }\n\n    const m = linea.match(/linkedin\\.com\\/(?:comm\\/)?jobs\\/view\\/(\\d+)/);\n    if (!m) { bloque.push(linea); continue; }\n\n    const id = m[1];\n    const [titulo, empresa = '', ubicacion = ''] = bloque;\n    bloque = [];\n    if (!titulo || vistos.has(id)) continue;\n    vistos.add(id);\n\n    ofertas.push({\n      json: {\n        id: `linkedin-${id}`,\n        titulo,\n        empresa,\n        ubicacion,\n        modalidad: modalidadDe(ubicacion),\n        url: `https://www.linkedin.com/jobs/view/${id}/`,\n        fuente: 'LinkedIn',\n        alerta,\n        fecha_email: item.json.date || '',\n        encontrada: new Date().toISOString(),\n      },\n    });\n  }\n}\n\nreturn ofertas;\n"
+   },
+   "name": "Extraer ofertas",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    220,
+    300
+   ],
+   "id": "eb392809-c404-5735-be2d-f6c52290714a"
+  },
+  {
+   "parameters": {
+    "operation": "executeQuery",
+    "query": "INSERT INTO ofertas (id, titulo, empresa, ubicacion, modalidad, url, fuente, alerta, fecha_email)\nVALUES ($1, $2, NULLIF($3, ''), NULLIF($4, ''), NULLIF($5, ''), $6, $7, NULLIF($8, ''), NULLIF($9, '')::timestamptz)\nON CONFLICT (id) DO NOTHING\nRETURNING id, titulo, empresa, ubicacion, url, alerta;",
+    "options": {
+     "queryReplacement": "={{ [ $json.id, $json.titulo, $json.empresa, $json.ubicacion, $json.modalidad, $json.url, $json.fuente, $json.alerta, $json.fecha_email ] }}"
+    }
+   },
+   "name": "Guardar ofertas",
+   "type": "n8n-nodes-base.postgres",
+   "typeVersion": 2.8,
+   "position": [
+    440,
+    300
+   ],
+   "id": "a39e92f3-35ba-5bac-8dd5-6098c779ba7d"
+  }
+ ],
+ "connections": {
+  "Correo de LinkedIn": {
+   "main": [
+    [
+     {
+      "node": "Extraer ofertas",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Extraer ofertas": {
+   "main": [
+    [
+     {
+      "node": "Guardar ofertas",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  }
+ },
+ "active": false,
+ "settings": {
+  "executionOrder": "v1",
+  "timezone": "Europe/Madrid"
+ },
+ "pinData": {}
+}

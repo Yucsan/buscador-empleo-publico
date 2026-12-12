@@ -1,0 +1,1064 @@
+{
+ "id": "ConvocatoriasSE1",
+ "name": "Convocatorias – BOP Sevilla",
+ "nodes": [
+  {
+   "parameters": {
+    "rule": {
+     "interval": [
+      {
+       "field": "cronExpression",
+       "expression": "0 30 9 * * 1-5"
+      }
+     ]
+    }
+   },
+   "name": "Laborables 9:30",
+   "type": "n8n-nodes-base.scheduleTrigger",
+   "typeVersion": 1.2,
+   "position": [
+    0,
+    300
+   ],
+   "id": "652a413a-b7c1-517a-9707-7078d6b66042"
+  },
+  {
+   "parameters": {},
+   "name": "Probar ahora",
+   "type": "n8n-nodes-base.manualTrigger",
+   "typeVersion": 1,
+   "position": [
+    0,
+    500
+   ],
+   "id": "d50f413d-c334-5849-bb59-adad431a1a7f"
+  },
+  {
+   "parameters": {
+    "operation": "executeQuery",
+    "query": "SELECT\n  (SELECT jsonb_object_agg(clave, valor) FROM config WHERE clave LIKE 'conv_%') AS cfg,\n  (SELECT json_agg(json_build_object('nombre', nombre, 'nombre_norm', nombre_norm, 'alias', alias, 'km', km_sevilla))\n     FROM municipios) AS municipios;",
+    "options": {}
+   },
+   "name": "Config",
+   "type": "n8n-nodes-base.postgres",
+   "typeVersion": 2.8,
+   "position": [
+    220,
+    300
+   ],
+   "id": "3605550a-da22-5b25-90e0-293bef17b09f"
+  },
+  {
+   "parameters": {
+    "jsCode": "// Últimos N días laborables (hoy incluido; N = config conv_dias_atras): si el PC estuvo apagado, se recuperan.\n// Los ya guardados se ignoran solos (cada publicación tiene id único).\nconst n = Number($('Config').first().json.cfg.conv_dias_atras) || 5;\nconst inicio = new Date().toISOString();\nconst dias = [];\nconst d = new Date();\nlet contados = 0;\nwhile (contados < n) {\n  if (d.getDay() >= 1 && d.getDay() <= 5) {\n    contados++;\n    const f = [String(d.getDate()).padStart(2, '0'), String(d.getMonth() + 1).padStart(2, '0'), d.getFullYear()].join('-');\n    // La web muestra 50 anuncios por página: se piden 2 páginas por día (la 2.ª suele venir vacía)\n    for (const pagina of [2, 1]) {\n      dias.push({ json: { fecha: f, pagina, inicio, url: `https://bopsevilla.dipusevilla.es/publica/consulta-de-bops/buscador/BOP-${f}/?page=${pagina}` } });\n    }\n  }\n  d.setDate(d.getDate() - 1);\n}\nreturn dias.reverse();"
+   },
+   "name": "Fechas",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    440,
+    300
+   ],
+   "id": "2a2825da-88b6-5920-ad26-b8a9d7a83119"
+  },
+  {
+   "parameters": {
+    "url": "={{ $json.url }}",
+    "sendHeaders": true,
+    "headerParameters": {
+     "parameters": [
+      {
+       "name": "User-Agent",
+       "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130 Safari/537.36"
+      }
+     ]
+    },
+    "options": {
+     "batching": {
+      "batch": {
+       "batchSize": 1,
+       "batchInterval": 2000
+      }
+     },
+     "response": {
+      "response": {
+       "neverError": true,
+       "responseFormat": "text",
+       "outputPropertyName": "data"
+      }
+     },
+     "timeout": 60000
+    }
+   },
+   "name": "BOP del día",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.2,
+   "position": [
+    660,
+    300
+   ],
+   "id": "b65b7a9e-6bf0-5b02-9f78-e24db7ef73e9"
+  },
+  {
+   "parameters": {
+    "jsCode": "// Código común de los nodos Code de convocatorias (BOP, BOE, BOJA).\n// generar_workflow_bop.py lo pone DELANTE del código de cada nodo que lo usa: no es un nodo por sí mismo.\n// Necesita el nodo \"Config\" con { cfg, municipios }.\n\nconst { cfg, municipios } = $('Config').first().json;\n\n// ─── Utilidades ───\nconst limpiar = (s) => String(s || '').replace(/\\s+/g, ' ').trim();\nconst norm = (s) => limpiar(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')\n  .replace(/[^a-zñ0-9 ]/g, ' ').replace(/\\s+/g, ' ').trim();\nconst deHtml = (s) => limpiar(String(s || '')\n  .replace(/<[^>]+>/g, ' ')\n  .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&quot;/g, '\"').replace(/&#39;/g, \"'\")\n  .replace(/&laquo;/g, '«').replace(/&raquo;/g, '»')\n  .replace(/&([a-z])(acute|tilde|uml);/gi, (m, l, t) => ({ acute: { a: 'á', e: 'é', i: 'í', o: 'ó', u: 'ú', A: 'Á', E: 'É', I: 'Í', O: 'Ó', U: 'Ú' }, tilde: { n: 'ñ', N: 'Ñ' }, uml: { u: 'ü', U: 'Ü' } }[t.toLowerCase()][l] || m))\n  .replace(/&#(\\d+);/g, (m, n) => String.fromCharCode(+n)));\nconst contiene = (texto, palabras) => palabras.find((p) => norm(texto).includes(norm(p)));\n\n// ─── Municipio a partir del organismo ───\n// En el BOP el organismo suele ser el municipio (\"La Campana\"); a veces sin tildes (\"Moron de la Frontera\").\n// Algunos organismos de la capital o de la Diputación se asignan a Sevilla (para km).\nconst ALIAS_ORGANISMO = {\n  'area del empleado publico': 'Sevilla',\n  'instituto municipal de deportes': 'Sevilla',\n  'gerencia de urbanismo y medio ambiente': 'Sevilla',\n  'diputacion provincial de sevilla': 'Sevilla',\n};\nconst porNorm = new Map(municipios.map((m) => [m.nombre_norm, m]));\nfor (const m of municipios) for (const a of m.alias || []) porNorm.set(norm(a), m);\nconst municipioDe = (organismo) => {\n  const n = norm(organismo);\n  if (ALIAS_ORGANISMO[n]) return porNorm.get(norm(ALIAS_ORGANISMO[n]));\n  if (porNorm.has(n)) return porNorm.get(n);\n  // \"Algaba, La\" → \"La Algaba\"\n  const coma = n.match(/^(.+) (la|el|los|las)$/);\n  if (coma && porNorm.has(`${coma[2]} ${coma[1]}`)) return porNorm.get(`${coma[2]} ${coma[1]}`);\n  // Organismos que llevan el municipio dentro: \"Mancomunidad … de Écija\"\n  return municipios.find((m) => m.nombre_norm.length > 5 && n.endsWith(' ' + m.nombre_norm)) || null;\n};\n\n// ─── Tipo de publicación según el principio del título ───\nconst ES_EMPLEO = /(provisi[oó]n|plazas?\\b|bolsa|contrataci[oó]n laboral|nombramiento|selecci[oó]n|selectiv|funcionari|personal laboral|interin)/i;\nconst tipoDe = (t) => {\n  if (/^(Correcci[oó]n de errores|Rectificaci[oó]n|Modificaci[oó]n)/i.test(t)) return 'correccion';\n  if (/^Lista provisional/i.test(t)) return 'lista_provisional';\n  if (/^(Lista definitiva|Elevando a definitiva|Relaci[oó]n definitiva)/i.test(t)\n      || /(composici[oó]n del tribunal|fecha de comienzo de las pruebas|fecha de (celebraci[oó]n|realizaci[oó]n) )/i.test(t)) return 'lista_definitiva';\n  if (/^(Nombramiento|Relaci[oó]n de (personas )?aprobad|Resultado|Constituci[oó]n de (la )?bolsa|Propuesta de (nombramiento|contrataci[oó]n)|Terminaci[oó]n de la fase)/i.test(t)) return 'resultado';\n  if (/^Apertura de (un )?nuevo plazo/i.test(t)) return 'nuevo_plazo';\n  if (/^(Oferta de empleo p[uú]blico|Ampliaci[oó]n de la oferta de empleo|Oferta extraordinaria de empleo)/i.test(t)) return 'oep';\n  if (/^(Bases|Convocatoria)\\b/i.test(t) && ES_EMPLEO.test(t)) return 'bases';\n  return 'otro';\n};\n\n// ─── Oficio (categoría normalizada) ───\nconst OFICIOS = [\n  ['ayuda_domicilio', /ayuda a domicilio/],\n  ['limpieza', /limpi/],\n  ['peon', /\\bpeon/],\n  ['jardineria', /jardin/],\n  ['conserje', /conserje|ordenanza(?! fiscal| reguladora| municipal)/],\n  ['mantenimiento', /mantenimiento|operari[oa]s?|servicios generales|auxiliar de servicios|oficial .*(obras|servicios)/],\n];\nconst oficioDe = (t) => (OFICIOS.find(([, rx]) => rx.test(norm(t))) || ['otro'])[0];\n// Plazas solo para quien ya trabaja en ese ayuntamiento: no te sirven\nconst esPromocionInterna = (t) => /promoci[oó]n interna/i.test(t) && !/turno libre/i.test(t);\n\n// ─── Datos que se pueden sacar del título ───\nconst NUMEROS = { una: 1, un: 1, dos: 2, tres: 3, cuatro: 4, cinco: 5, seis: 6, siete: 7, ocho: 8, nueve: 9, diez: 10, once: 11, doce: 12, quince: 15, veinte: 20 };\nconst numPlazas = (t) => {\n  const m = t.match(/\\b(\\d+|una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce|quince|veinte|[a-záéíóú]+(?:\\s+y\\s+[a-záéíóú]+)?)\\s+plazas?\\b/i);\n  if (!m) return null;\n  const w = m[1].toLowerCase();\n  return /^\\d+$/.test(w) ? +w : (NUMEROS[w] ?? null);\n};\nconst vinculoDe = (t) => {\n  if (/Prevenci[oó]n de la Exclusi[oó]n Social/i.test(t)) return 'programa_social';\n  if (/plazas?\\b.*vacantes? en la plantilla|\\(OEP/i.test(t)) return 'plaza_fija';   // \"plaza … y creación de bolsa\" sigue siendo fija\n  if (/bolsa|contrataci[oó]n laboral temporal/i.test(t)) return 'bolsa_temporal';\n  if (/interin/i.test(t)) return 'interinidad';\n  return null;\n};\nconst puestoDe = (t) => {\n  const pats = [\n    /categor[ií]a de (.+?)(?:\\s*\\(|, | para (?:la|el) | de (?:este|esta) |$)/i,\n    /plazas? de ([^,(]+?)(?:\\s*\\(|, vacantes?| vacantes?|,|$)/i,\n    /bolsa de (?:trabajo|empleo)(?: extraordinaria)? para (?:la (?:contrataci[oó]n laboral temporal|prestaci[oó]n) (?:de|del) |el nombramiento [^,]*? de )?(.+?)(?:\\s*\\(|$)/i,\n  ];\n  for (const rx of pats) { const m = t.match(rx); if (m) return limpiar(m[1]).replace(/^(un|una|el|la)\\s+/i, ''); }\n  return limpiar(t).slice(0, 120);\n};\n\n// n8n · Nodo Code \"Clasificar\" (\"Run Once for All Items\", JavaScript)\n// Entrada: una página por día del BOP de Sevilla (nodo HTTP Request, campo `data` con el HTML).\n//          Los días sin boletín (fines de semana, festivos) llegan como 404 y se ignoran.\n// Necesita: nodo \"Config\" con { cfg, municipios } (bop_sevilla.sql). Utilidades en comun_convocatorias.js.\n// Salida: UN item { publicaciones: [...], resumen: {...} } para guardarlo todo en una sola consulta.\n//\n// Diseño y reglas: convocatorias/DISENO.md\n\nconst BASE = 'https://bopsevilla.dipusevilla.es';\n\n// ─── Leer las páginas ───\nconst publicaciones = [];\nconst avisos = [];\nconst vistos = new Set();\nconst porDia = {};                                     // fecha → { total, leidos } (la web pagina de 50 en 50)\n\nfor (const item of $input.all()) {\n  const html = String(item.json.data || '');\n  const cab = html.match(/BOP n[uú]m\\. (\\d+)(?:\\s*<\\/strong>)?\\s*del (\\d\\d)\\/(\\d\\d)\\/(\\d{4})/);\n  if (!cab) continue;                                  // 404: ese día no hubo BOP\n  const fecha = `${cab[4]}-${cab[3]}-${cab[2]}`;\n  porDia[fecha] = porDia[fecha] || { total: 0, leidos: 0 };\n  const total = (html.match(/Resultados del \\d+ al \\d+ de (\\d+)/) || [])[1];\n  if (total) porDia[fecha].total = +total;\n\n  const bloques = html.split('<li class=\"elementoListado').slice(1);\n\n  for (const b of bloques) {\n    const id = deHtml((b.match(/campo_3\">([\\s\\S]*?)<\\/div>/) || [])[1]);\n    if (!/^BOP-SE-\\d{4}-\\d+$/.test(id) || vistos.has(id)) continue;\n    vistos.add(id);\n    porDia[fecha].leidos++;\n    const titulo = deHtml((b.match(/<h3 class=\"titulo_elemento\">([\\s\\S]*?)<\\/h3>/) || [])[1]);\n    const organismo = deHtml((b.match(/campo_1\">([\\s\\S]*?)<\\/div>\\s*<\\/div>/) || [])[1]);\n    const enlace = (b.match(/href=\"(\\/publica\\/buscador-anuncios\\/anuncio\\/[^\"]+)\"/) || [])[1];\n\n    const mun = municipioDe(organismo);\n    const tipo = tipoDe(titulo);\n    const oficio = oficioDe(titulo);\n    const vinculo = vinculoDe(titulo);\n    const excluida = contiene(titulo, cfg.conv_palabras_excluir || []);\n    const palabra = contiene(titulo, cfg.conv_palabras_oficio || []);\n\n    let relevante = false;\n    let motivo = `tipo: ${tipo}`;\n    if (excluida) motivo += `; excluida por \"${excluida}\"`;\n    else if (esPromocionInterna(titulo)) motivo += '; promoción interna';\n    else if (['bases', 'nuevo_plazo'].includes(tipo)) {\n      if (vinculo === 'programa_social') {\n        relevante = cfg.conv_incluir_programa_social === true;\n        motivo += '; programa de exclusión social';\n      } else if (palabra) {\n        relevante = true;\n        motivo += `; palabra: ${palabra}`;\n      }\n    } else if (tipo === 'oep') {\n      motivo += '; OEP (plazas futuras: revisar PDF)';\n    }\n\n    const p = {\n      id, boletin: 'BOP', fecha, titulo, organismo,\n      municipio: mun ? mun.nombre : null,\n      seccion: null, tipo,\n      url: enlace ? BASE + enlace : null,\n      relevante, motivo_filtro: motivo,\n      crea_conv: relevante,                // solo las relevantes crean convocatoria\n    };\n    if (relevante) {\n      p.conv = {\n        organismo, municipio: p.municipio,\n        puesto: puestoDe(titulo),\n        oficio: vinculo === 'programa_social' && oficio === 'otro' ? 'peon' : oficio,\n        vinculo, num_plazas: numPlazas(titulo),\n        plazo_desde: vinculo === 'plaza_fija' ? 'BOE' : 'BOP',\n        estado: vinculo === 'plaza_fija' ? 'esperando_boe' : 'nueva',\n      };\n    }\n    publicaciones.push(p);\n  }\n}\n\nfor (const [fecha, d] of Object.entries(porDia)) {\n  if (d.total && d.leidos < d.total) avisos.push(`BOP ${fecha}: la página dice ${d.total} anuncios y se han leído ${d.leidos}`);\n}\n\nreturn [{\n  json: {\n    publicaciones,\n    resumen: {\n      dias_leidos: Object.keys(porDia).length,\n      anuncios: publicaciones.length,\n      relevantes: publicaciones.filter((p) => p.relevante).length,\n      oep: publicaciones.filter((p) => p.tipo === 'oep').length,\n      avisos,\n    },\n  },\n}];\n"
+   },
+   "name": "Clasificar",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    880,
+    300
+   ],
+   "id": "6de02389-9410-59d0-ab7e-c428b8d3a14c"
+  },
+  {
+   "parameters": {
+    "operation": "executeQuery",
+    "query": "WITH datos AS (\n  SELECT * FROM jsonb_to_recordset($1::jsonb) AS d(\n    id TEXT, boletin TEXT, fecha DATE, titulo TEXT, organismo TEXT, municipio TEXT, seccion TEXT,\n    tipo TEXT, url TEXT, relevante BOOLEAN, motivo_filtro TEXT, crea_conv BOOLEAN, conv JSONB)\n), nuevas AS (\n  SELECT d.* FROM datos d\n  WHERE NOT EXISTS (SELECT 1 FROM publicaciones p WHERE p.id = d.id)\n), convs AS (\n  INSERT INTO convocatorias (origen, organismo, municipio, puesto, oficio, vinculo, num_plazas, plazo_desde, estado)\n  SELECT n.id, n.conv->>'organismo', n.conv->>'municipio', n.conv->>'puesto', n.conv->>'oficio',\n         n.conv->>'vinculo', (n.conv->>'num_plazas')::INT, n.conv->>'plazo_desde', n.conv->>'estado'\n  FROM nuevas n\n  WHERE n.crea_conv\n  ON CONFLICT (origen) DO NOTHING\n  RETURNING id, origen\n), pubs AS (\n  INSERT INTO publicaciones (id, boletin, fecha, titulo, organismo, municipio, seccion, tipo, url,\n                             relevante, motivo_filtro, convocatoria_id)\n  SELECT n.id, n.boletin, n.fecha, n.titulo, n.organismo, n.municipio, n.seccion, n.tipo, n.url,\n         n.relevante, n.motivo_filtro, c.id\n  FROM nuevas n LEFT JOIN convs c ON c.origen = n.id\n  ON CONFLICT (id) DO NOTHING\n  RETURNING id, fecha, municipio, url, convocatoria_id\n)\nSELECT * FROM pubs WHERE convocatoria_id IS NOT NULL;",
+    "options": {
+     "queryReplacement": "={{ [ JSON.stringify($json.publicaciones) ] }}"
+    }
+   },
+   "name": "Guardar publicaciones",
+   "type": "n8n-nodes-base.postgres",
+   "typeVersion": 2.8,
+   "position": [
+    1100,
+    300
+   ],
+   "alwaysOutputData": true,
+   "id": "30522886-7a43-5e75-8413-764619f46619"
+  },
+  {
+   "parameters": {
+    "conditions": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "loose",
+      "version": 2
+     },
+     "conditions": [
+      {
+       "id": "f2362a69-1d9c-5cc1-8ed6-170d2d0e8eea",
+       "leftValue": "={{ $json.convocatoria_id }}",
+       "rightValue": "",
+       "operator": {
+        "type": "string",
+        "operation": "notEmpty",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "options": {}
+   },
+   "name": "¿Convocatoria nueva?",
+   "type": "n8n-nodes-base.filter",
+   "typeVersion": 2.2,
+   "position": [
+    1320,
+    100
+   ],
+   "id": "97c08cce-3265-5bf5-b7eb-18b97f3dcdd9"
+  },
+  {
+   "parameters": {
+    "url": "={{ $json.url }}",
+    "sendHeaders": true,
+    "headerParameters": {
+     "parameters": [
+      {
+       "name": "User-Agent",
+       "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130 Safari/537.36"
+      }
+     ]
+    },
+    "options": {
+     "batching": {
+      "batch": {
+       "batchSize": 1,
+       "batchInterval": 2000
+      }
+     },
+     "response": {
+      "response": {
+       "neverError": true,
+       "responseFormat": "text",
+       "outputPropertyName": "data"
+      }
+     },
+     "timeout": 60000
+    }
+   },
+   "name": "Ficha del anuncio",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.2,
+   "position": [
+    1540,
+    100
+   ],
+   "id": "5d94f635-9c84-5a07-97a5-3a9325a78fcf"
+  },
+  {
+   "parameters": {
+    "jsCode": "// Saca el enlace al PDF de la ficha del anuncio y conserva los datos de la convocatoria.\nconst a = $('¿Convocatoria nueva?').item.json;\nconst m = String($json.data || '').match(/href=\"([^\"]+Documentos-Anuncios-en-PDF[^\"]+\\.pdf)\"/);\nreturn { json: { ...a, url_pdf: m ? 'https://bopsevilla.dipusevilla.es' + m[1] : null } };",
+    "mode": "runOnceForEachItem"
+   },
+   "name": "Enlace PDF",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    1760,
+    100
+   ],
+   "id": "28c5c876-8a4d-5dae-89d6-3e998c7316ba"
+  },
+  {
+   "parameters": {
+    "conditions": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "loose",
+      "version": 2
+     },
+     "conditions": [
+      {
+       "id": "1b332f3e-fb91-50c4-98e0-5aaa6580a2a1",
+       "leftValue": "={{ $json.url_pdf }}",
+       "rightValue": "",
+       "operator": {
+        "type": "string",
+        "operation": "notEmpty",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "options": {}
+   },
+   "name": "¿Hay PDF?",
+   "type": "n8n-nodes-base.filter",
+   "typeVersion": 2.2,
+   "position": [
+    1980,
+    100
+   ],
+   "id": "113dadcf-d321-508f-8a61-62c9cd8f8ab7"
+  },
+  {
+   "parameters": {
+    "url": "={{ $json.url_pdf }}",
+    "sendHeaders": true,
+    "headerParameters": {
+     "parameters": [
+      {
+       "name": "User-Agent",
+       "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130 Safari/537.36"
+      }
+     ]
+    },
+    "options": {
+     "batching": {
+      "batch": {
+       "batchSize": 1,
+       "batchInterval": 2000
+      }
+     },
+     "response": {
+      "response": {
+       "neverError": true,
+       "responseFormat": "file"
+      }
+     },
+     "timeout": 60000
+    }
+   },
+   "name": "PDF de las bases",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.2,
+   "position": [
+    2200,
+    100
+   ],
+   "id": "5482b1c6-52a9-58c6-b4e8-20ea326b71a3"
+  },
+  {
+   "parameters": {
+    "operation": "pdf",
+    "options": {}
+   },
+   "name": "Texto del PDF",
+   "type": "n8n-nodes-base.extractFromFile",
+   "typeVersion": 1,
+   "position": [
+    2420,
+    100
+   ],
+   "id": "a468d007-ddf0-5a74-9b26-ceeba196b2f6"
+  },
+  {
+   "parameters": {
+    "jsCode": "// n8n · Nodo Code \"Leer bases\" (\"Run Once for Each Item\", JavaScript)\n// Entrada: texto del PDF de las bases (nodo Extract From File → campo `text`).\n// Saca con reglas fijas: plazo (días hábiles/naturales y desde qué boletín), sistema y si hay examen.\n// Lo demás (requisitos, tasa, empadronamiento) lo hará Ollama más adelante.\n\nconst anuncio = $('Enlace PDF').item.json;\nconst texto = String($json.text || '').replace(/\\s+/g, ' ');\n\nconst NUM = { uno: 1, cinco: 5, siete: 7, diez: 10, doce: 12, quince: 15, veinte: 20, treinta: 30 };\nconst aNumero = (s) => (/^\\d+$/.test(s) ? +s : NUM[s.toLowerCase()] ?? null);\n\n// ─── Plazo ───\n// \"El plazo de presentación de solicitudes será de 10 días hábiles, contados desde el día siguiente\n//  al de la fecha de publicación … en el «Boletín Oficial de la Provincia de Sevilla»\"\nlet plazo_dias = null, tipo_dias = null, plazo_desde = null;\nconst rxPlazo = /plazo (?:de|para la) presentaci[oó]n de (?:las )?(?:solicitudes|instancias)[^.]{0,200}?\\b(\\d{1,2}|cinco|diez|quince|veinte|treinta)\\s*(?:\\(\\d+\\)\\s*)?d[ií]as\\s+(h[aá]biles|naturales)?([^.]{0,300})/i;\n// Otra redacción habitual: \"deberán presentar solicitud en el plazo de 10 días hábiles contados…\"\nconst rxPlazo2 = /presentar (?:la |su )?solicitud[^.]{0,80}?en el plazo (?:m[aá]ximo )?de\\s+(\\d{1,2}|cinco|diez|quince|veinte|treinta)\\s*(?:\\(\\d+\\)\\s*)?d[ií]as\\s+(h[aá]biles|naturales)?([^.]{0,300})/i;\n// Y otra: \"Establecer un plazo de diez días hábiles para presentar solicitudes, contado desde…\"\nconst rxPlazo3 = /plazo de\\s+(\\d{1,2}|cinco|diez|quince|veinte|treinta)\\s*(?:\\(\\d+\\)\\s*)?d[ií]as\\s+(h[aá]biles|naturales)?\\s*para (?:la )?presenta(?:r|ci[oó]n de) (?:las |su )?(?:solicitud|instancia)([^.]{0,300})/i;\nconst m = texto.match(rxPlazo) || texto.match(rxPlazo2) || texto.match(rxPlazo3);\nif (m) {\n  plazo_dias = aNumero(m[1]);\n  tipo_dias = /natural/i.test(m[2] || '') ? 'naturales' : 'habiles';\n  const resto = m[3];\n  if (/Bolet[ií]n Oficial del Estado|\\bBOE\\b/i.test(resto)) plazo_desde = 'BOE';\n  else if (/Bolet[ií]n Oficial de la Provincia|\\bBOP\\b/i.test(resto)) plazo_desde = 'BOP';\n  else if (/Bolet[ií]n Oficial de la Junta|\\bBOJA\\b/i.test(resto)) plazo_desde = 'BOJA';\n}\n\n// ─── Sistema selectivo ───\nlet sistema = null;\nif (/concurso[\\s-]+oposici[oó]n/i.test(texto)) sistema = 'concurso-oposicion';\nelse if (/(?:sistema|procedimiento)(?: selectivo)?[^.]{0,40}\\bconcurso(?: de m[eé]ritos)?\\b/i.test(texto)) sistema = 'concurso';\nelse if (/(?:sistema|procedimiento)(?: selectivo)?[^.]{0,40}\\boposici[oó]n\\b/i.test(texto)) sistema = 'oposicion';\n\n// Examen: oposición y concurso-oposición siempre; en concurso, solo si habla de prueba/ejercicio/entrevista\nlet examen = null;\nif (sistema === 'oposicion' || sistema === 'concurso-oposicion') examen = true;\nelse if (sistema === 'concurso') examen = /\\b(prueba (?:pr[aá]ctica|te[oó]rica|de conocimientos)|ejercicio (?:pr[aá]ctico|te[oó]rico)|entrevista)\\b/i.test(texto);\n\nreturn {\n  json: {\n    convocatoria_id: anuncio.convocatoria_id,\n    publicacion: anuncio.id,\n    url_pdf: anuncio.url_pdf,\n    texto: texto.slice(0, 200000),\n    plazo_dias, tipo_dias, plazo_desde, sistema, examen,\n  },\n};\n",
+    "mode": "runOnceForEachItem"
+   },
+   "name": "Leer bases",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    2640,
+    100
+   ],
+   "id": "f8edbe8e-d1eb-54d0-b572-179189b440d7"
+  },
+  {
+   "parameters": {
+    "operation": "executeQuery",
+    "query": "WITH pub AS (\n  UPDATE publicaciones SET texto = NULLIF($3, ''), url_pdf = NULLIF($4, '')\n  WHERE id = $2\n  RETURNING fecha\n)\nUPDATE convocatorias c SET\n  plazo_dias   = COALESCE(NULLIF($5, '')::INT, c.plazo_dias),\n  plazo_desde  = COALESCE(NULLIF($7, ''), c.plazo_desde),\n  sistema      = COALESCE(NULLIF($8, ''), c.sistema),\n  examen       = COALESCE(NULLIF($9, '')::BOOLEAN, c.examen),\n  plazo_inicio = CASE WHEN COALESCE(NULLIF($7, ''), c.plazo_desde) = 'BOP' AND NULLIF($5, '') IS NOT NULL\n                      THEN pub.fecha + 1 END,\n  plazo_fin    = CASE WHEN COALESCE(NULLIF($7, ''), c.plazo_desde) <> 'BOP' OR NULLIF($5, '') IS NULL THEN NULL\n                      WHEN $6 = 'naturales' THEN pub.fecha + NULLIF($5, '')::INT\n                      ELSE fin_plazo(pub.fecha, NULLIF($5, '')::INT, c.municipio) END,\n  estado       = CASE WHEN COALESCE(NULLIF($7, ''), c.plazo_desde) = 'BOE' AND c.estado = 'nueva'\n                      THEN 'esperando_boe' ELSE c.estado END,\n  actualizada  = now()\nFROM pub\nWHERE c.id = $1::INT\nRETURNING c.id, c.puesto, c.plazo_dias, c.plazo_desde, c.plazo_fin, c.sistema, c.examen;",
+    "options": {
+     "queryReplacement": "={{ [ String($json.convocatoria_id), $json.publicacion, $json.texto ?? '', $json.url_pdf ?? '', String($json.plazo_dias ?? ''), $json.tipo_dias ?? '', $json.plazo_desde ?? '', $json.sistema ?? '', $json.examen == null ? '' : String($json.examen) ] }}"
+    }
+   },
+   "name": "Guardar plazo",
+   "type": "n8n-nodes-base.postgres",
+   "typeVersion": 2.8,
+   "position": [
+    2860,
+    100
+   ],
+   "id": "0d7897bb-d697-5625-994b-18e637190ed1"
+  },
+  {
+   "parameters": {
+    "jsCode": "// Sumarios del BOE de los últimos días (el BOE sale de lunes a sábado).\nconst n = Number($('Config').first().json.cfg.conv_dias_atras) || 5;\nconst dias = Math.ceil(n * 7 / 5) + 1;\nconst out = [];\nfor (let i = 0; i < dias; i++) {\n  const d = new Date(Date.now() - i * 86400000);\n  if (d.getDay() === 0) continue;\n  const f = d.getFullYear() + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0');\n  out.push({ json: { url: `https://www.boe.es/datosabiertos/api/boe/sumario/${f}` } });\n}\nreturn out.reverse();"
+   },
+   "name": "Fechas BOE",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    1320,
+    500
+   ],
+   "id": "d3f29c19-5524-5c1d-8430-43a5ccd47708"
+  },
+  {
+   "parameters": {
+    "url": "={{ $json.url }}",
+    "sendHeaders": true,
+    "headerParameters": {
+     "parameters": [
+      {
+       "name": "User-Agent",
+       "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130 Safari/537.36"
+      },
+      {
+       "name": "Accept",
+       "value": "application/json"
+      }
+     ]
+    },
+    "options": {
+     "batching": {
+      "batch": {
+       "batchSize": 1,
+       "batchInterval": 2000
+      }
+     },
+     "response": {
+      "response": {
+       "neverError": true,
+       "responseFormat": "json"
+      }
+     },
+     "timeout": 60000
+    }
+   },
+   "name": "Sumario BOE",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.2,
+   "position": [
+    1540,
+    500
+   ],
+   "id": "e19ed135-5eb1-522c-87da-89c1f498b1a4"
+  },
+  {
+   "parameters": {
+    "jsCode": "// Del sumario: sección II.B (Oposiciones y concursos) › Administración Local › \"(Sevilla)\" en el título.\nconst L = (x) => (Array.isArray(x) ? x : x ? [x] : []);\nconst out = [];\nconst vistos = new Set();\nfor (const it of $input.all()) {\n  const s = it.json && it.json.data && it.json.data.sumario;\n  if (!s) continue;                                      // día sin BOE\n  for (const di of L(s.diario)) for (const sec of L(di.seccion)) {\n    if (sec.codigo !== '2B') continue;\n    for (const dep of L(sec.departamento)) {\n      if (!/ADMINISTRACI[OÓ]N LOCAL/i.test(dep.nombre)) continue;\n      const items = [...L(dep.item)];\n      for (const ep of L(dep.epigrafe)) items.push(...L(ep.item));\n      for (const a of items) {\n        if (!/\\(Sevilla\\)/.test(a.titulo) || vistos.has(a.identificador)) continue;\n        vistos.add(a.identificador);\n        const xml = typeof a.url_xml === 'string' ? a.url_xml : a.url_xml && a.url_xml.texto;\n        out.push({ json: { id: a.identificador, titulo: a.titulo,\n          url_xml: xml || `https://www.boe.es/diario_boe/xml.php?id=${a.identificador}` } });\n      }\n    }\n  }\n}\nreturn out;"
+   },
+   "name": "Anuncios BOE Sevilla",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    1760,
+    500
+   ],
+   "alwaysOutputData": true,
+   "id": "32d6f9e0-9f03-5ccc-a08f-d5d56466647c"
+  },
+  {
+   "parameters": {
+    "url": "={{ $json.url_xml }}",
+    "sendHeaders": true,
+    "headerParameters": {
+     "parameters": [
+      {
+       "name": "User-Agent",
+       "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130 Safari/537.36"
+      }
+     ]
+    },
+    "options": {
+     "batching": {
+      "batch": {
+       "batchSize": 1,
+       "batchInterval": 2000
+      }
+     },
+     "response": {
+      "response": {
+       "neverError": true,
+       "responseFormat": "text",
+       "outputPropertyName": "data"
+      }
+     },
+     "timeout": 60000
+    }
+   },
+   "name": "Texto BOE",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.2,
+   "position": [
+    1980,
+    500
+   ],
+   "onError": "continueRegularOutput",
+   "id": "6759c779-8048-555b-99de-48488988397e"
+  },
+  {
+   "parameters": {
+    "jsCode": "// Código común de los nodos Code de convocatorias (BOP, BOE, BOJA).\n// generar_workflow_bop.py lo pone DELANTE del código de cada nodo que lo usa: no es un nodo por sí mismo.\n// Necesita el nodo \"Config\" con { cfg, municipios }.\n\nconst { cfg, municipios } = $('Config').first().json;\n\n// ─── Utilidades ───\nconst limpiar = (s) => String(s || '').replace(/\\s+/g, ' ').trim();\nconst norm = (s) => limpiar(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')\n  .replace(/[^a-zñ0-9 ]/g, ' ').replace(/\\s+/g, ' ').trim();\nconst deHtml = (s) => limpiar(String(s || '')\n  .replace(/<[^>]+>/g, ' ')\n  .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&quot;/g, '\"').replace(/&#39;/g, \"'\")\n  .replace(/&laquo;/g, '«').replace(/&raquo;/g, '»')\n  .replace(/&([a-z])(acute|tilde|uml);/gi, (m, l, t) => ({ acute: { a: 'á', e: 'é', i: 'í', o: 'ó', u: 'ú', A: 'Á', E: 'É', I: 'Í', O: 'Ó', U: 'Ú' }, tilde: { n: 'ñ', N: 'Ñ' }, uml: { u: 'ü', U: 'Ü' } }[t.toLowerCase()][l] || m))\n  .replace(/&#(\\d+);/g, (m, n) => String.fromCharCode(+n)));\nconst contiene = (texto, palabras) => palabras.find((p) => norm(texto).includes(norm(p)));\n\n// ─── Municipio a partir del organismo ───\n// En el BOP el organismo suele ser el municipio (\"La Campana\"); a veces sin tildes (\"Moron de la Frontera\").\n// Algunos organismos de la capital o de la Diputación se asignan a Sevilla (para km).\nconst ALIAS_ORGANISMO = {\n  'area del empleado publico': 'Sevilla',\n  'instituto municipal de deportes': 'Sevilla',\n  'gerencia de urbanismo y medio ambiente': 'Sevilla',\n  'diputacion provincial de sevilla': 'Sevilla',\n};\nconst porNorm = new Map(municipios.map((m) => [m.nombre_norm, m]));\nfor (const m of municipios) for (const a of m.alias || []) porNorm.set(norm(a), m);\nconst municipioDe = (organismo) => {\n  const n = norm(organismo);\n  if (ALIAS_ORGANISMO[n]) return porNorm.get(norm(ALIAS_ORGANISMO[n]));\n  if (porNorm.has(n)) return porNorm.get(n);\n  // \"Algaba, La\" → \"La Algaba\"\n  const coma = n.match(/^(.+) (la|el|los|las)$/);\n  if (coma && porNorm.has(`${coma[2]} ${coma[1]}`)) return porNorm.get(`${coma[2]} ${coma[1]}`);\n  // Organismos que llevan el municipio dentro: \"Mancomunidad … de Écija\"\n  return municipios.find((m) => m.nombre_norm.length > 5 && n.endsWith(' ' + m.nombre_norm)) || null;\n};\n\n// ─── Tipo de publicación según el principio del título ───\nconst ES_EMPLEO = /(provisi[oó]n|plazas?\\b|bolsa|contrataci[oó]n laboral|nombramiento|selecci[oó]n|selectiv|funcionari|personal laboral|interin)/i;\nconst tipoDe = (t) => {\n  if (/^(Correcci[oó]n de errores|Rectificaci[oó]n|Modificaci[oó]n)/i.test(t)) return 'correccion';\n  if (/^Lista provisional/i.test(t)) return 'lista_provisional';\n  if (/^(Lista definitiva|Elevando a definitiva|Relaci[oó]n definitiva)/i.test(t)\n      || /(composici[oó]n del tribunal|fecha de comienzo de las pruebas|fecha de (celebraci[oó]n|realizaci[oó]n) )/i.test(t)) return 'lista_definitiva';\n  if (/^(Nombramiento|Relaci[oó]n de (personas )?aprobad|Resultado|Constituci[oó]n de (la )?bolsa|Propuesta de (nombramiento|contrataci[oó]n)|Terminaci[oó]n de la fase)/i.test(t)) return 'resultado';\n  if (/^Apertura de (un )?nuevo plazo/i.test(t)) return 'nuevo_plazo';\n  if (/^(Oferta de empleo p[uú]blico|Ampliaci[oó]n de la oferta de empleo|Oferta extraordinaria de empleo)/i.test(t)) return 'oep';\n  if (/^(Bases|Convocatoria)\\b/i.test(t) && ES_EMPLEO.test(t)) return 'bases';\n  return 'otro';\n};\n\n// ─── Oficio (categoría normalizada) ───\nconst OFICIOS = [\n  ['ayuda_domicilio', /ayuda a domicilio/],\n  ['limpieza', /limpi/],\n  ['peon', /\\bpeon/],\n  ['jardineria', /jardin/],\n  ['conserje', /conserje|ordenanza(?! fiscal| reguladora| municipal)/],\n  ['mantenimiento', /mantenimiento|operari[oa]s?|servicios generales|auxiliar de servicios|oficial .*(obras|servicios)/],\n];\nconst oficioDe = (t) => (OFICIOS.find(([, rx]) => rx.test(norm(t))) || ['otro'])[0];\n// Plazas solo para quien ya trabaja en ese ayuntamiento: no te sirven\nconst esPromocionInterna = (t) => /promoci[oó]n interna/i.test(t) && !/turno libre/i.test(t);\n\n// ─── Datos que se pueden sacar del título ───\nconst NUMEROS = { una: 1, un: 1, dos: 2, tres: 3, cuatro: 4, cinco: 5, seis: 6, siete: 7, ocho: 8, nueve: 9, diez: 10, once: 11, doce: 12, quince: 15, veinte: 20 };\nconst numPlazas = (t) => {\n  const m = t.match(/\\b(\\d+|una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce|quince|veinte|[a-záéíóú]+(?:\\s+y\\s+[a-záéíóú]+)?)\\s+plazas?\\b/i);\n  if (!m) return null;\n  const w = m[1].toLowerCase();\n  return /^\\d+$/.test(w) ? +w : (NUMEROS[w] ?? null);\n};\nconst vinculoDe = (t) => {\n  if (/Prevenci[oó]n de la Exclusi[oó]n Social/i.test(t)) return 'programa_social';\n  if (/plazas?\\b.*vacantes? en la plantilla|\\(OEP/i.test(t)) return 'plaza_fija';   // \"plaza … y creación de bolsa\" sigue siendo fija\n  if (/bolsa|contrataci[oó]n laboral temporal/i.test(t)) return 'bolsa_temporal';\n  if (/interin/i.test(t)) return 'interinidad';\n  return null;\n};\nconst puestoDe = (t) => {\n  const pats = [\n    /categor[ií]a de (.+?)(?:\\s*\\(|, | para (?:la|el) | de (?:este|esta) |$)/i,\n    /plazas? de ([^,(]+?)(?:\\s*\\(|, vacantes?| vacantes?|,|$)/i,\n    /bolsa de (?:trabajo|empleo)(?: extraordinaria)? para (?:la (?:contrataci[oó]n laboral temporal|prestaci[oó]n) (?:de|del) |el nombramiento [^,]*? de )?(.+?)(?:\\s*\\(|$)/i,\n  ];\n  for (const rx of pats) { const m = t.match(rx); if (m) return limpiar(m[1]).replace(/^(un|una|el|la)\\s+/i, ''); }\n  return limpiar(t).slice(0, 120);\n};\n\n// n8n · Nodo Code \"Leer BOE\" (\"Run Once for All Items\", JavaScript)\n// Entrada: XML de cada anuncio del BOE de Administración Local de la provincia de Sevilla\n//          (nodo HTTP \"Texto BOE\", campo `data`). Los items sin XML válido se ignoran.\n// Utilidades en comun_convocatorias.js (se antepone a este código).\n// Salida: UN item { boe: [...] } para la función SQL guardar_boe().\n//\n// Un anuncio típico:\n//   \"En el «Boletín Oficial de la Provincia de Sevilla» número 206, de 23 de octubre de 2026, se han publicado\n//    las bases que han de regir la convocatoria para proveer: Una plaza de Oficial Primera Mantenimiento de la\n//    plantilla de personal laboral fijo, por el sistema de oposición, en turno libre. […] El plazo de presentación\n//    de solicitudes será de veinte días hábiles a contar desde el siguiente al de la publicación de esta\n//    resolución en el «Boletín Oficial del Estado».\"\n\nconst MES = { enero: 1, febrero: 2, marzo: 3, abril: 4, mayo: 5, junio: 6, julio: 7, agosto: 8, septiembre: 9, octubre: 10, noviembre: 11, diciembre: 12 };\nconst NUM = { ...NUMEROS, catorce: 14, dieciséis: 16, treinta: 30 };\nconst aNum = (w) => (/^\\d+$/.test(w) ? +w : NUM[String(w).toLowerCase()] ?? null);\nconst xmlCampo = (x, tag) => deHtml((x.match(new RegExp(`<${tag}[^>]*>([\\\\s\\\\S]*?)</${tag}>`)) || [])[1]);\n\nconst boe = [];\nfor (const item of $input.all()) {\n  const x = String(item.json.data || '');\n  const id = xmlCampo(x, 'identificador');\n  if (!/^BOE-A-\\d{4}-\\d+$/.test(id)) continue;\n  const f = xmlCampo(x, 'fecha_publicacion');                        // AAAAMMDD\n  const fecha = `${f.slice(0, 4)}-${f.slice(4, 6)}-${f.slice(6, 8)}`;\n  const titulo = xmlCampo(x, 'titulo');\n  const texto = deHtml((x.match(/<texto>([\\s\\S]*?)<\\/texto>/) || [])[1]);\n\n  // Organismo y municipio: \"…, del Ayuntamiento de El Viso del Alcor (Sevilla), referente a…\"\n  const org = (titulo.match(/, (?:del|de la) (.+?) \\(Sevilla\\)/) || [])[1] || '';\n  const organismo = org || 'Provincia de Sevilla';\n  const munTxt = (org.match(/^Ayuntamiento de (.+)$/) || [])[1] || (/Diputaci[oó]n/i.test(org) ? 'Sevilla' : org);\n  const mun = municipioDe(munTxt);\n\n  // Fecha del BOP con las bases (para enlazar con lo que ya vimos en el BOP)\n  const mb = texto.match(/Provincia de Sevilla[»\"]?,? n[uú]mero \\d+,? de (\\d{1,2}) de ([a-z]+) de (\\d{4})/i);\n  const bop_fecha = mb && MES[mb[2].toLowerCase()]\n    ? `${mb[3]}-${String(MES[mb[2].toLowerCase()]).padStart(2, '0')}-${mb[1].padStart(2, '0')}` : null;\n\n  // Plazo\n  const mp = texto.match(/plazo de presentaci[oó]n de (?:solicitudes|instancias) ser[aá] de (\\w+) d[ií]as (h[aá]biles|naturales)/i);\n  const plazo_dias = mp ? aNum(mp[1]) : null;\n  const tipo_dias = mp ? (/natural/i.test(mp[2]) ? 'naturales' : 'habiles') : null;\n\n  // Tipo: el BOE de Administración Local casi siempre abre plazo; lo demás son modificaciones/ampliaciones\n  const abrePlazo = /se han publicado las bases/i.test(texto) && plazo_dias;\n  const tipo = abrePlazo ? 'convocatoria_boe' : /ampl[ií]a|modifica|rectifica|correcci/i.test(titulo + texto.slice(0, 300)) ? 'correccion' : 'otro';\n\n  // Plazas: lo que va entre \"para proveer…:\" y \"Se ha publicado / Dichas bases / El plazo\"\n  const plazas = [];\n  const lista = (texto.match(/para proveer[^:]*:\\s*(.+?)\\s*(?:Se ha publicado|Dichas bases|El plazo|Los sucesivos)/i) || [])[1] || '';\n  const trozos = lista.split(/(?<=\\.)\\s+(?=(?:\\d+|Una?|Dos|Tres|Cuatro|Cinco|Seis|Siete|Ocho|Nueve|Diez|Once|Doce|Quince|Veinte) (?:plazas?|puestos?)\\b)/i);\n  trozos.forEach((t, i) => {\n    const m = t.match(/^(\\w+) (?:plazas?|puestos?) de (.+?)(?:, pertenecientes?| de la plantilla| del cuerpo|, por el sistema|, mediante|\\.|$)/i);\n    if (!m) return;\n    const puesto = limpiar(m[2]);\n    const sistema = /concurso[\\s-]+oposici[oó]n/i.test(t) ? 'concurso-oposicion'\n      : /sistema de oposici[oó]n/i.test(t) ? 'oposicion' : /sistema de concurso/i.test(t) ? 'concurso' : null;\n    const interna = /promoci[oó]n interna/i.test(t) && !/turno libre/i.test(t);\n    const excluida = contiene(puesto, cfg.conv_palabras_excluir || []);\n    const palabra = contiene(puesto, cfg.conv_palabras_oficio || []);\n    const relevante = Boolean(abrePlazo && palabra && !interna && !excluida);\n    plazas.push({\n      n: i + 1, puesto, num: aNum(m[1].toLowerCase()), oficio: oficioDe(puesto), sistema, relevante,\n      motivo: interna ? 'promoción interna' : excluida ? `excluida por \"${excluida}\"` : palabra ? `palabra: ${palabra}` : 'no es de oficio',\n    });\n  });\n\n  const relevante = plazas.some((p) => p.relevante);\n  boe.push({\n    id, fecha, titulo, organismo, municipio: mun ? mun.nombre : null,\n    url: `https://www.boe.es/diario_boe/txt.php?id=${id}`, texto, tipo, relevante,\n    motivo_filtro: `tipo: ${tipo}; ` + (plazas.map((p) => `${p.puesto}: ${p.motivo}`).join('; ') || 'sin plazas'),\n    bop_fecha, plazo_dias, tipo_dias, plazas,\n  });\n}\n\nreturn [{ json: { boe } }];\n"
+   },
+   "name": "Leer BOE",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    2200,
+    500
+   ],
+   "id": "5c9bdcc2-7c26-568e-ac1c-2cfa11735418"
+  },
+  {
+   "parameters": {
+    "operation": "executeQuery",
+    "query": "SELECT guardar_boe($1::jsonb) AS resultado;",
+    "options": {
+     "queryReplacement": "={{ [ JSON.stringify($json.boe) ] }}"
+    }
+   },
+   "name": "Guardar BOE",
+   "type": "n8n-nodes-base.postgres",
+   "typeVersion": 2.8,
+   "position": [
+    2420,
+    500
+   ],
+   "executeOnce": true,
+   "id": "ca48af34-ccf7-59a7-beee-6810332d8ec6"
+  },
+  {
+   "parameters": {
+    "url": "https://www.juntadeandalucia.es/boja/distribucion/boja.xml",
+    "sendHeaders": true,
+    "headerParameters": {
+     "parameters": [
+      {
+       "name": "User-Agent",
+       "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130 Safari/537.36"
+      },
+      {
+       "name": "Accept",
+       "value": "application/atom+xml, application/xml, text/xml"
+      }
+     ]
+    },
+    "options": {
+     "batching": {
+      "batch": {
+       "batchSize": 1,
+       "batchInterval": 2000
+      }
+     },
+     "response": {
+      "response": {
+       "neverError": true,
+       "responseFormat": "text",
+       "outputPropertyName": "data"
+      }
+     },
+     "timeout": 60000
+    }
+   },
+   "name": "Feed BOJA",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.2,
+   "position": [
+    2640,
+    500
+   ],
+   "executeOnce": true,
+   "retryOnFail": true,
+   "maxTries": 3,
+   "waitBetweenTries": 5000,
+   "onError": "continueRegularOutput",
+   "id": "9c2a60f2-5f53-5714-9a13-d5d9a83ce239"
+  },
+  {
+   "parameters": {
+    "jsCode": "// Código común de los nodos Code de convocatorias (BOP, BOE, BOJA).\n// generar_workflow_bop.py lo pone DELANTE del código de cada nodo que lo usa: no es un nodo por sí mismo.\n// Necesita el nodo \"Config\" con { cfg, municipios }.\n\nconst { cfg, municipios } = $('Config').first().json;\n\n// ─── Utilidades ───\nconst limpiar = (s) => String(s || '').replace(/\\s+/g, ' ').trim();\nconst norm = (s) => limpiar(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')\n  .replace(/[^a-zñ0-9 ]/g, ' ').replace(/\\s+/g, ' ').trim();\nconst deHtml = (s) => limpiar(String(s || '')\n  .replace(/<[^>]+>/g, ' ')\n  .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&quot;/g, '\"').replace(/&#39;/g, \"'\")\n  .replace(/&laquo;/g, '«').replace(/&raquo;/g, '»')\n  .replace(/&([a-z])(acute|tilde|uml);/gi, (m, l, t) => ({ acute: { a: 'á', e: 'é', i: 'í', o: 'ó', u: 'ú', A: 'Á', E: 'É', I: 'Í', O: 'Ó', U: 'Ú' }, tilde: { n: 'ñ', N: 'Ñ' }, uml: { u: 'ü', U: 'Ü' } }[t.toLowerCase()][l] || m))\n  .replace(/&#(\\d+);/g, (m, n) => String.fromCharCode(+n)));\nconst contiene = (texto, palabras) => palabras.find((p) => norm(texto).includes(norm(p)));\n\n// ─── Municipio a partir del organismo ───\n// En el BOP el organismo suele ser el municipio (\"La Campana\"); a veces sin tildes (\"Moron de la Frontera\").\n// Algunos organismos de la capital o de la Diputación se asignan a Sevilla (para km).\nconst ALIAS_ORGANISMO = {\n  'area del empleado publico': 'Sevilla',\n  'instituto municipal de deportes': 'Sevilla',\n  'gerencia de urbanismo y medio ambiente': 'Sevilla',\n  'diputacion provincial de sevilla': 'Sevilla',\n};\nconst porNorm = new Map(municipios.map((m) => [m.nombre_norm, m]));\nfor (const m of municipios) for (const a of m.alias || []) porNorm.set(norm(a), m);\nconst municipioDe = (organismo) => {\n  const n = norm(organismo);\n  if (ALIAS_ORGANISMO[n]) return porNorm.get(norm(ALIAS_ORGANISMO[n]));\n  if (porNorm.has(n)) return porNorm.get(n);\n  // \"Algaba, La\" → \"La Algaba\"\n  const coma = n.match(/^(.+) (la|el|los|las)$/);\n  if (coma && porNorm.has(`${coma[2]} ${coma[1]}`)) return porNorm.get(`${coma[2]} ${coma[1]}`);\n  // Organismos que llevan el municipio dentro: \"Mancomunidad … de Écija\"\n  return municipios.find((m) => m.nombre_norm.length > 5 && n.endsWith(' ' + m.nombre_norm)) || null;\n};\n\n// ─── Tipo de publicación según el principio del título ───\nconst ES_EMPLEO = /(provisi[oó]n|plazas?\\b|bolsa|contrataci[oó]n laboral|nombramiento|selecci[oó]n|selectiv|funcionari|personal laboral|interin)/i;\nconst tipoDe = (t) => {\n  if (/^(Correcci[oó]n de errores|Rectificaci[oó]n|Modificaci[oó]n)/i.test(t)) return 'correccion';\n  if (/^Lista provisional/i.test(t)) return 'lista_provisional';\n  if (/^(Lista definitiva|Elevando a definitiva|Relaci[oó]n definitiva)/i.test(t)\n      || /(composici[oó]n del tribunal|fecha de comienzo de las pruebas|fecha de (celebraci[oó]n|realizaci[oó]n) )/i.test(t)) return 'lista_definitiva';\n  if (/^(Nombramiento|Relaci[oó]n de (personas )?aprobad|Resultado|Constituci[oó]n de (la )?bolsa|Propuesta de (nombramiento|contrataci[oó]n)|Terminaci[oó]n de la fase)/i.test(t)) return 'resultado';\n  if (/^Apertura de (un )?nuevo plazo/i.test(t)) return 'nuevo_plazo';\n  if (/^(Oferta de empleo p[uú]blico|Ampliaci[oó]n de la oferta de empleo|Oferta extraordinaria de empleo)/i.test(t)) return 'oep';\n  if (/^(Bases|Convocatoria)\\b/i.test(t) && ES_EMPLEO.test(t)) return 'bases';\n  return 'otro';\n};\n\n// ─── Oficio (categoría normalizada) ───\nconst OFICIOS = [\n  ['ayuda_domicilio', /ayuda a domicilio/],\n  ['limpieza', /limpi/],\n  ['peon', /\\bpeon/],\n  ['jardineria', /jardin/],\n  ['conserje', /conserje|ordenanza(?! fiscal| reguladora| municipal)/],\n  ['mantenimiento', /mantenimiento|operari[oa]s?|servicios generales|auxiliar de servicios|oficial .*(obras|servicios)/],\n];\nconst oficioDe = (t) => (OFICIOS.find(([, rx]) => rx.test(norm(t))) || ['otro'])[0];\n// Plazas solo para quien ya trabaja en ese ayuntamiento: no te sirven\nconst esPromocionInterna = (t) => /promoci[oó]n interna/i.test(t) && !/turno libre/i.test(t);\n\n// ─── Datos que se pueden sacar del título ───\nconst NUMEROS = { una: 1, un: 1, dos: 2, tres: 3, cuatro: 4, cinco: 5, seis: 6, siete: 7, ocho: 8, nueve: 9, diez: 10, once: 11, doce: 12, quince: 15, veinte: 20 };\nconst numPlazas = (t) => {\n  const m = t.match(/\\b(\\d+|una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce|quince|veinte|[a-záéíóú]+(?:\\s+y\\s+[a-záéíóú]+)?)\\s+plazas?\\b/i);\n  if (!m) return null;\n  const w = m[1].toLowerCase();\n  return /^\\d+$/.test(w) ? +w : (NUMEROS[w] ?? null);\n};\nconst vinculoDe = (t) => {\n  if (/Prevenci[oó]n de la Exclusi[oó]n Social/i.test(t)) return 'programa_social';\n  if (/plazas?\\b.*vacantes? en la plantilla|\\(OEP/i.test(t)) return 'plaza_fija';   // \"plaza … y creación de bolsa\" sigue siendo fija\n  if (/bolsa|contrataci[oó]n laboral temporal/i.test(t)) return 'bolsa_temporal';\n  if (/interin/i.test(t)) return 'interinidad';\n  return null;\n};\nconst puestoDe = (t) => {\n  const pats = [\n    /categor[ií]a de (.+?)(?:\\s*\\(|, | para (?:la|el) | de (?:este|esta) |$)/i,\n    /plazas? de ([^,(]+?)(?:\\s*\\(|, vacantes?| vacantes?|,|$)/i,\n    /bolsa de (?:trabajo|empleo)(?: extraordinaria)? para (?:la (?:contrataci[oó]n laboral temporal|prestaci[oó]n) (?:de|del) |el nombramiento [^,]*? de )?(.+?)(?:\\s*\\(|$)/i,\n  ];\n  for (const rx of pats) { const m = t.match(rx); if (m) return limpiar(m[1]).replace(/^(un|una|el|la)\\s+/i, ''); }\n  return limpiar(t).slice(0, 120);\n};\n\n// n8n · Nodo Code \"Leer BOJA\" (\"Run Once for All Items\", JavaScript)\n// Entrada: feed Atom del BOJA (nodo HTTP \"Feed BOJA\", campo `data`): trae el sumario de los ~5 últimos boletines.\n// Utilidades en comun_convocatorias.js (se antepone a este código).\n// Se queda con:\n//   · 5.2 Otros anuncios oficiales y 2.2 Oposiciones: anuncios de ayuntamientos de la provincia de Sevilla.\n//   · 2.2 Oposiciones de la Junta/organismos andaluces que sean de oficio (valen para toda Andalucía).\n// Salida: UN item { boja: [...] } para la función SQL guardar_boja().\n\nconst xml = String($input.first().json.data || '');\nif (!xml.includes('<feed')) return [{ json: { boja: [], error: 'El BOJA no respondió; se mirará en la próxima ejecución' } }];\nconst MES = { enero: 1, febrero: 2, marzo: 3, abril: 4, mayo: 5, junio: 6, julio: 7, agosto: 8, septiembre: 9, octubre: 10, noviembre: 11, diciembre: 12 };\n\nconst tipoBoja = (t) => {\n  if (/correcci[oó]n de errores|se modifica|rectifica|se anula|dejan sin efecto/i.test(t)) return 'correccion';\n  if (/lista provisional/i.test(t)) return 'lista_provisional';\n  if (/lista definitiva|composici[oó]n del tribunal|fecha de (comienzo|celebraci[oó]n)/i.test(t)) return 'lista_definitiva';\n  if (/se nombra|nombramiento|aprobad[oa]s|resultado|se ofertan vacantes/i.test(t)) return 'resultado';\n  if (/oferta de empleo p[uú]blico/i.test(t)) return 'oep';\n  if (/(bases|convoca)/i.test(t) && ES_EMPLEO.test(t)) return 'bases';\n  return 'otro';\n};\n\nconst boja = [];\nconst vistos = new Set();\nfor (const e of xml.split('<entry>').slice(1)) {\n  const tituloBoletin = deHtml((e.match(/<title>([\\s\\S]*?)<\\/title>/) || [])[1]);\n  const mf = tituloBoletin.match(/de (\\d{1,2}) de ([a-z]+) de (\\d{4})/i);\n  if (!mf || !MES[mf[2].toLowerCase()]) continue;\n  const fecha = `${mf[3]}-${String(MES[mf[2].toLowerCase()]).padStart(2, '0')}-${mf[1].padStart(2, '0')}`;\n  const contenido = (e.match(/<content[^>]*>([\\s\\S]*)<\\/content>/) || [])[1] || '';\n\n  let seccion = '', organo = '';\n  const rx = /<p><strong>([^<]+)<\\/strong><\\/p>|<p>([^<]+)<\\/p>|<li>([\\s\\S]*?)<\\/li>/g;\n  let m;\n  while ((m = rx.exec(contenido))) {\n    if (m[1]) { seccion = deHtml(m[1]); continue; }\n    if (m[2]) { organo = deHtml(m[2]); continue; }\n    const li = m[3];\n    const enlace = (li.match(/href=\"([^\"]+\\/boja\\/(\\d{4})\\/(\\d+)\\/(\\d+)\\.html)\"/) || []);\n    if (!enlace[1]) continue;\n    const id = `BOJA-${enlace[2]}-${enlace[3]}-${enlace[4]}`;\n    if (vistos.has(id)) continue;\n    vistos.add(id);\n    const sec = (seccion.match(/^(\\d\\.\\d)/) || [])[1];\n    if (sec !== '2.2' && sec !== '5.2') continue;\n\n    const titulo = deHtml((li.match(/<a [^>]*>([\\s\\S]*?)<\\/a>/) || [])[1]);\n    const ayto = (titulo.match(/del (?:Excmo\\.\\s+)?Ayuntamiento de ([^,(]+?)(?:,| \\(|$)/i) || [])[1];\n    const mun = ayto ? municipioDe(ayto) : null;\n    const tipo = tipoBoja(titulo);\n    const palabra = contiene(titulo, cfg.conv_palabras_oficio || []);\n    const excluida = contiene(titulo, cfg.conv_palabras_excluir || []);\n    const deLaJunta = sec === '2.2' && !ayto && !/Universidad/i.test(organo);\n\n    if (!mun && !(deLaJunta && palabra)) continue;      // otro sitio de Andalucía: no interesa\n\n    const relevante = Boolean(['bases', 'nuevo_plazo'].includes(tipo) && palabra && !excluida && !esPromocionInterna(titulo));\n    const vinculo = vinculoDe(titulo) || (/plazas?\\b/i.test(titulo) ? 'plaza_fija' : null);\n    boja.push({\n      id, fecha, titulo, seccion: sec,\n      organismo: ayto ? `Ayuntamiento de ${ayto}` : organo,\n      municipio: mun ? mun.nombre : null,\n      tipo, relevante,\n      motivo_filtro: `tipo: ${tipo}` + (excluida ? `; excluida por \"${excluida}\"` : palabra ? `; palabra: ${palabra}` : ''),\n      url: enlace[1].replace(/^http:/, 'https:'),\n      url_pdf: ((li.match(/href=\"([^\"]+\\.pdf)\"/) || [])[1] || '').replace(/^http:/, 'https:') || null,\n      puesto: puestoDe(titulo), oficio: oficioDe(titulo), vinculo, num_plazas: numPlazas(titulo),\n    });\n  }\n}\n\nreturn [{ json: { boja } }];\n"
+   },
+   "name": "Leer BOJA",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    2860,
+    500
+   ],
+   "id": "fb83f263-7ad4-55d5-9eec-ff0b1934969b"
+  },
+  {
+   "parameters": {
+    "operation": "executeQuery",
+    "query": "SELECT guardar_boja($1::jsonb) AS resultado;",
+    "options": {
+     "queryReplacement": "={{ [ JSON.stringify($json.boja) ] }}"
+    }
+   },
+   "name": "Guardar BOJA",
+   "type": "n8n-nodes-base.postgres",
+   "typeVersion": 2.8,
+   "position": [
+    3080,
+    500
+   ],
+   "executeOnce": true,
+   "id": "f66d089f-1f34-5bf7-b4be-8b7cb9cfcc27"
+  },
+  {
+   "parameters": {
+    "operation": "executeQuery",
+    "query": "SELECT enlazar_seguimiento() AS resultado;",
+    "options": {}
+   },
+   "name": "Enlazar seguimiento",
+   "type": "n8n-nodes-base.postgres",
+   "typeVersion": 2.8,
+   "position": [
+    3300,
+    500
+   ],
+   "executeOnce": true,
+   "id": "4e4747e8-726d-574e-b834-9465df697803"
+  },
+  {
+   "parameters": {
+    "operation": "executeQuery",
+    "query": "-- Convocatorias con el texto de sus bases que Ollama aún no ha leído (las de días anteriores también:\n-- si un día Ollama estaba apagado, se recuperan). Los textos cortos (<2000) son anuncios del BOE que\n-- solo remiten a las bases: no merece la pena.\nSELECT c.id, t.texto\nFROM convocatorias c\nCROSS JOIN LATERAL (SELECT p.texto FROM publicaciones p\n                    WHERE p.convocatoria_id = c.id AND length(p.texto) >= 2000\n                    ORDER BY length(p.texto) DESC LIMIT 1) t\nWHERE c.extraido_por = 'regex'\n  AND c.estado NOT IN ('plazo_cerrado', 'descartada')\nORDER BY c.id\nLIMIT 20;",
+    "options": {}
+   },
+   "name": "Pendientes IA",
+   "type": "n8n-nodes-base.postgres",
+   "typeVersion": 2.8,
+   "position": [
+    3520,
+    300
+   ],
+   "executeOnce": true,
+   "id": "82d667ce-d8a8-55e0-b009-b92a3367b3b6"
+  },
+  {
+   "parameters": {
+    "jsCode": "// n8n · Nodo Code \"Pregunta IA\" (\"Run Once for Each Item\", JavaScript)\n// Entrada: fila de \"Pendientes IA\" { id, texto }.\n// Salida: { id, url, cuerpo } → el nodo HTTP \"Ollama\" envía `cuerpo` a /api/chat.\n// La pregunta está en n8n/ollama_pregunta_bases.txt (el generador la mete aquí en \"Lees bases de convocatorias de empleo público de ayuntamientos de la provincia de Sevilla para una persona que busca trabajo de peón, limpieza o mantenimiento. Extrae solo lo que diga el texto, sin inventar. Si un dato no aparece, pon null.\\n\\n- requisitos_especificos: requisitos propios de ESTA convocatoria, en frases cortas (máx. 12 palabras cada una). Ejemplos: carné de conducir B, experiencia mínima, estar inscrito como demandante de empleo, certificado de delitos sexuales, curso de manipulador. NO incluyas los requisitos generales que salen en todas las bases: nacionalidad, edad mínima de 16 años o jubilación, capacidad funcional, no haber sido separado o inhabilitado, incompatibilidades, ni la titulación (va aparte). Lista vacía si no hay ninguno específico.\\n- titulacion: titulación mínima exigida, corta (\\\"Certificado de escolaridad\\\", \\\"ESO\\\", \\\"Graduado escolar\\\"). Pon \\\"ninguna\\\" SOLO si el texto dice expresamente que no se exige titulación; si no la menciona, null.\\n- tasa_euros: importe de la tasa o derechos de examen en euros. 0 si dice expresamente que no hay tasa.\\n- empadronamiento: true si exige estar empadronado en el municipio; false si dice que no; null si no lo menciona.\\n- examen: true si hay alguna prueba o ejercicio (teórico, práctico, test, entrevista); false si es solo valoración de méritos.\\n- sistema: \\\"concurso\\\" (solo méritos), \\\"oposicion\\\" o \\\"concurso-oposicion\\\".\\n- donde_presentar: dónde se entrega la solicitud, en una frase corta (p. ej. \\\"Sede electrónica o Registro General del Ayuntamiento\\\"). Un correo al que solo se manda una copia NO es el lugar de presentación.\\n- url_sede: dirección web de la sede electrónica o del formulario si aparece; null si no.\").\n\nconst cfg = $('Config').first().json.cfg;\nconst PREGUNTA = \"Lees bases de convocatorias de empleo público de ayuntamientos de la provincia de Sevilla para una persona que busca trabajo de peón, limpieza o mantenimiento. Extrae solo lo que diga el texto, sin inventar. Si un dato no aparece, pon null.\\n\\n- requisitos_especificos: requisitos propios de ESTA convocatoria, en frases cortas (máx. 12 palabras cada una). Ejemplos: carné de conducir B, experiencia mínima, estar inscrito como demandante de empleo, certificado de delitos sexuales, curso de manipulador. NO incluyas los requisitos generales que salen en todas las bases: nacionalidad, edad mínima de 16 años o jubilación, capacidad funcional, no haber sido separado o inhabilitado, incompatibilidades, ni la titulación (va aparte). Lista vacía si no hay ninguno específico.\\n- titulacion: titulación mínima exigida, corta (\\\"Certificado de escolaridad\\\", \\\"ESO\\\", \\\"Graduado escolar\\\"). Pon \\\"ninguna\\\" SOLO si el texto dice expresamente que no se exige titulación; si no la menciona, null.\\n- tasa_euros: importe de la tasa o derechos de examen en euros. 0 si dice expresamente que no hay tasa.\\n- empadronamiento: true si exige estar empadronado en el municipio; false si dice que no; null si no lo menciona.\\n- examen: true si hay alguna prueba o ejercicio (teórico, práctico, test, entrevista); false si es solo valoración de méritos.\\n- sistema: \\\"concurso\\\" (solo méritos), \\\"oposicion\\\" o \\\"concurso-oposicion\\\".\\n- donde_presentar: dónde se entrega la solicitud, en una frase corta (p. ej. \\\"Sede electrónica o Registro General del Ayuntamiento\\\"). Un correo al que solo se manda una copia NO es el lugar de presentación.\\n- url_sede: dirección web de la sede electrónica o del formulario si aparece; null si no.\";\n\n// Los anexos (temario, modelo de solicitud, baremo) no aportan nada y alargan mucho: se cortan.\nlet texto = String($json.texto || '').replace(/\\s+/g, ' ');\nconst anexo = texto.search(/ANEXO\\s+I\\b/);\nif (anexo > 3000) texto = texto.slice(0, anexo);\ntexto = texto.slice(0, 24000);\n\nconst ESQUEMA = {\n  type: 'object',\n  properties: {\n    requisitos_especificos: { type: 'array', items: { type: 'string' } },\n    titulacion: { type: ['string', 'null'] },\n    tasa_euros: { type: ['number', 'null'] },\n    empadronamiento: { type: ['boolean', 'null'] },\n    examen: { type: ['boolean', 'null'] },\n    sistema: { type: ['string', 'null'], enum: ['concurso', 'oposicion', 'concurso-oposicion', null] },\n    donde_presentar: { type: ['string', 'null'] },\n    url_sede: { type: ['string', 'null'] },\n  },\n  required: ['requisitos_especificos', 'titulacion', 'tasa_euros', 'empadronamiento', 'examen', 'sistema',\n    'donde_presentar', 'url_sede'],\n};\n\nconst cuerpo = {\n  model: cfg.conv_ollama_modelo || 'qwen3.5:9b',\n  stream: false,\n  think: false,\n  format: ESQUEMA,\n  keep_alive: '2m',                       // libera la gráfica poco después de terminar\n  options: { temperature: 0, num_ctx: 16384 },\n  messages: [{ role: 'user', content: PREGUNTA + '\\n\\nTEXTO DE LAS BASES:\\n' + texto }],\n};\n\n// Pistas para descartar inventos: si el texto no habla de tasa o de empadronamiento, la IA no puede saberlo.\nconst pistas = {\n  tasa: /\\btasas?\\b|derechos de examen/i.test(texto),\n  empadronamiento: /empadronad|padr[oó]n municipal/i.test(texto),\n};\n\nreturn { json: { id: $json.id, pistas, url: (cfg.conv_ollama_url || 'http://host.docker.internal:11434') + '/api/chat',\n  cuerpo: JSON.stringify(cuerpo) } };\n",
+    "mode": "runOnceForEachItem"
+   },
+   "name": "Pregunta IA",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    3740,
+    300
+   ],
+   "id": "e1a53792-dba7-5aa4-80c1-fe027453acfc"
+  },
+  {
+   "parameters": {
+    "method": "POST",
+    "url": "={{ $json.url }}",
+    "sendBody": true,
+    "specifyBody": "json",
+    "jsonBody": "={{ $json.cuerpo }}",
+    "options": {
+     "batching": {
+      "batch": {
+       "batchSize": 1,
+       "batchInterval": 0
+      }
+     },
+     "response": {
+      "response": {
+       "neverError": true,
+       "responseFormat": "json"
+      }
+     },
+     "timeout": 600000
+    }
+   },
+   "name": "Ollama",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.2,
+   "position": [
+    3960,
+    300
+   ],
+   "onError": "continueRegularOutput",
+   "id": "fca5d6cf-0c30-5363-909f-14c16e7d9c7e"
+  },
+  {
+   "parameters": {
+    "jsCode": "// n8n · Nodo Code \"Respuesta IA\" (\"Run Once for Each Item\", JavaScript)\n// Entrada: respuesta de Ollama (/api/chat) o un error si Ollama no estaba encendido.\n// Salida: { id, datos } → \"Guardar IA\". `datos` = '' si no hay respuesta válida (se reintenta otro día).\n\nconst { id, pistas = {} } = $('Pregunta IA').item.json;\nlet r = null;\ntry { r = JSON.parse($json.message.content); } catch (e) { /* Ollama apagado o respuesta rara */ }\nif (!r || typeof r !== 'object') return { json: { id, datos: '' } };\n\n// El modelo no siempre respeta \"no incluyas los requisitos generales\": se quitan aquí con reglas fijas.\nconst GENERICO = /nacionalidad|capacidad funcional|dieciséis|16 años|jubilaci[oó]n|separad[oa]|inhabilita|incompatib|incapacidad|incurs[oa]|titulaci[oó]n|certificado de escolaridad|graduado|\\bESO\\b|discapacidad|derechos de examen|tasa/i;\nconst requisitos = (Array.isArray(r.requisitos_especificos) ? r.requisitos_especificos : [])\n  .map((s) => String(s).trim().replace(/\\.$/, ''))\n  .filter((s) => s && !GENERICO.test(s));\n\n// Solo el dominio de la sede: la IA a veces inventa la ruta (…/info). (Sin `new URL`: no existe en el runner de n8n.)\nconst dominio = String(r.url_sede || '').match(/^(?:https?:\\/\\/)?([a-z0-9-]+(?:\\.[a-z0-9-]+)+)/i);\nconst url_sede = dominio ? `https://${dominio[1].toLowerCase()}/` : null;\n\nconst SISTEMAS = ['concurso', 'oposicion', 'concurso-oposicion'];\nconst datos = {\n  requisitos: requisitos.join('; '),\n  titulacion: r.titulacion ? String(r.titulacion).replace(/\\.$/, '') : null,\n  tasa: pistas.tasa && typeof r.tasa_euros === 'number' && r.tasa_euros >= 0 && r.tasa_euros < 500 ? r.tasa_euros : null,\n  empadronamiento: pistas.empadronamiento && typeof r.empadronamiento === 'boolean' ? r.empadronamiento : null,\n  examen: typeof r.examen === 'boolean' ? r.examen : null,\n  sistema: SISTEMAS.includes(r.sistema) ? r.sistema : null,\n  presentacion: r.donde_presentar ? String(r.donde_presentar).replace(/\\.$/, '') : null,\n  url_sede,\n};\nreturn { json: { id, datos: JSON.stringify(datos) } };\n",
+    "mode": "runOnceForEachItem"
+   },
+   "name": "Respuesta IA",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    4180,
+    300
+   ],
+   "id": "3082ce48-0e2f-5b54-9cdd-c2cd32365932"
+  },
+  {
+   "parameters": {
+    "operation": "executeQuery",
+    "query": "-- Sistema y examen: manda lo que sacaron las reglas fijas; la IA solo rellena si estaban vacíos.\n-- No se toca `actualizada` (el resumen la usa para detectar \"abre el plazo en el BOE\").\nUPDATE convocatorias c SET\n  requisitos      = NULLIF(x.j->>'requisitos', ''),\n  titulacion      = NULLIF(x.j->>'titulacion', ''),\n  tasa            = (x.j->>'tasa')::NUMERIC,\n  empadronamiento = (x.j->>'empadronamiento')::BOOLEAN,\n  presentacion    = NULLIF(x.j->>'presentacion', ''),\n  url_sede        = COALESCE(c.url_sede, NULLIF(x.j->>'url_sede', '')),\n  sistema         = COALESCE(c.sistema, NULLIF(x.j->>'sistema', '')),\n  examen          = COALESCE(c.examen, (x.j->>'examen')::BOOLEAN),\n  extraido_por    = 'ollama'\nFROM (SELECT NULLIF($2, '')::JSONB AS j) x\nWHERE c.id = $1::INT AND x.j IS NOT NULL\nRETURNING c.id, c.puesto, c.titulacion, c.tasa;",
+    "options": {
+     "queryReplacement": "={{ [ String($json.id), $json.datos ] }}"
+    }
+   },
+   "name": "Guardar IA",
+   "type": "n8n-nodes-base.postgres",
+   "typeVersion": 2.8,
+   "position": [
+    4400,
+    300
+   ],
+   "id": "df59b7c4-9197-590c-800d-ae91d43b61cd"
+  },
+  {
+   "parameters": {
+    "operation": "executeQuery",
+    "query": "WITH cerrar AS (\n  -- Las que no has movido y ya pasaron de plazo se cierran solas\n  UPDATE convocatorias SET estado = 'plazo_cerrado', actualizada = now()\n  WHERE estado IN ('nueva', 'interesa') AND plazo_fin < current_date\n  RETURNING id\n), cfg AS (\n  SELECT jsonb_object_agg(clave, valor) AS v FROM config WHERE clave LIKE 'conv_%'\n), conv AS (\n  SELECT c.*, m.km_sevilla AS km, m.min_sevilla AS minutos,\n         CASE WHEN c.plazo_fin IS NULL THEN NULL\n              ELSE (SELECT count(*) FROM generate_series(current_date, c.plazo_fin, '1 day') g(d)\n                    WHERE EXTRACT(ISODOW FROM g.d) < 6\n                      AND NOT EXISTS (SELECT 1 FROM festivos f WHERE f.fecha = g.d::DATE\n                                        AND (f.ambito = 'andalucia' OR f.municipio = c.municipio))) END AS habiles_restantes,\n         (SELECT url FROM publicaciones p WHERE p.convocatoria_id = c.id ORDER BY p.fecha LIMIT 1) AS url\n  FROM convocatorias c LEFT JOIN municipios m ON m.nombre = c.municipio\n)\nSELECT\n  (SELECT v FROM cfg) AS cfg,\n  (SELECT COALESCE(json_agg(conv ORDER BY plazo_fin NULLS LAST), '[]') FROM conv\n     WHERE creada >= $1::TIMESTAMPTZ\n       AND (plazo_fin IS NULL OR plazo_fin >= current_date)) AS nuevas,\n  (SELECT COALESCE(json_agg(conv ORDER BY plazo_fin), '[]') FROM conv, cfg\n     WHERE creada < $1::TIMESTAMPTZ\n       AND estado IN ('nueva', 'interesa')\n       AND plazo_fin >= current_date\n       AND habiles_restantes <= (cfg.v->>'conv_dias_aviso_cierre')::INT) AS cierran,\n  (SELECT COALESCE(json_agg(json_build_object('organismo', organismo, 'fecha', fecha, 'url', url)), '[]')\n     FROM publicaciones WHERE tipo = 'oep' AND encontrada >= $1::TIMESTAMPTZ) AS oep,\n  -- Plazas que ya conocíamos (del BOP) y hoy han salido en el BOE: se abre el plazo\n  (SELECT COALESCE(json_agg(conv ORDER BY plazo_fin), '[]') FROM conv\n     WHERE creada < $1::TIMESTAMPTZ AND actualizada >= $1::TIMESTAMPTZ\n       AND plazo_desde = 'BOE' AND plazo_fin >= current_date) AS abren,\n  -- Novedades (listas, tribunal, resultados…) de las convocatorias que te interesan o sigues\n  (SELECT COALESCE(json_agg(json_build_object('puesto', c.puesto, 'municipio', COALESCE(c.municipio, c.organismo),\n                                              'estado', c.estado, 'tipo', p.tipo, 'boletin', p.boletin,\n                                              'titulo', p.titulo, 'url', p.url) ORDER BY p.fecha), '[]')\n     FROM publicaciones p JOIN convocatorias c ON c.id = p.convocatoria_id\n     WHERE p.encontrada >= $1::TIMESTAMPTZ\n       AND p.id IS DISTINCT FROM c.origen AND p.id NOT LIKE c.origen || '#%'\n       AND c.estado NOT IN ('nueva', 'esperando_boe', 'descartada', 'plazo_cerrado')) AS novedades;",
+    "options": {
+     "queryReplacement": "={{ [ $('Fechas').first().json.inicio ] }}"
+    }
+   },
+   "name": "Resumen",
+   "type": "n8n-nodes-base.postgres",
+   "typeVersion": 2.8,
+   "position": [
+    3520,
+    500
+   ],
+   "executeOnce": true,
+   "id": "c31691da-af24-5bdd-b225-d54babbdea46"
+  },
+  {
+   "parameters": {
+    "jsCode": "// n8n · Nodo Code \"Mensaje\" (\"Run Once for All Items\", JavaScript)\n// Entrada: fila del nodo \"Resumen\" { cfg, nuevas, cierran, oep }.\n// Salida: { mensaje } en HTML de Telegram. Se envía todos los días laborables, aunque no haya nada.\n\nconst { cfg, nuevas, cierran, oep, abren = [], novedades = [] } = $input.first().json;\nconst lectura = $('Clasificar').first().json.resumen;\n\nconst esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst DIAS = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];\nconst MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];\nconst fechaCorta = (iso) => { const d = new Date(iso + 'T12:00:00'); return `${DIAS[d.getDay()]} ${d.getDate()} ${MESES[d.getMonth()]}`; };\nconst hoy = new Date().toISOString().slice(0, 10);\n\nconst VINCULO = { bolsa_temporal: 'Bolsa temporal', plaza_fija: 'Plaza fija', interinidad: 'Interinidad', programa_social: 'Programa social' };\nconst sinAviso = new Set(cfg.conv_oficios_sin_aviso || []);\nconst kmMax = (c) => (c.vinculo === 'plaza_fija' ? cfg.conv_km_max_fija : cfg.conv_km_max_temporal);\nconst dentro = (c) => c.km == null || c.km <= kmMax(c);\n\nconst plazoTexto = (c) => {\n  if (c.plazo_fin) {\n    const quedan = c.habiles_restantes != null ? ` · quedan ${c.habiles_restantes} días hábiles` : '';\n    return `hasta el ${fechaCorta(c.plazo_fin.slice(0, 10))} (aprox.)${quedan}`;\n  }\n  if (c.plazo_desde === 'BOE') return `${c.plazo_dias || 20} días hábiles cuando salga en el BOE`;\n  if (c.plazo_desde === 'BOJA') return `${c.plazo_dias ? c.plazo_dias + ' días hábiles ' : ''}cuando salga en el BOJA`;\n  return 'sin calcular: mira las bases';\n};\n\nconst linea = (c) => {\n  const plazas = c.num_plazas > 1 ? ` (${c.num_plazas} plazas)` : '';\n  const lugar = c.municipio || c.organismo;\n  const km = c.km != null ? `, ${c.km} km · ≈${Math.round(c.km * 2 * cfg.conv_eur_km)} €/día` : '';\n  const examen = c.examen === false ? 'sin examen' : c.examen === true ? 'con examen' : null;\n  const SISTEMA = { concurso: 'concurso de méritos', oposicion: 'oposición', 'concurso-oposicion': 'concurso-oposición' };\n  const detalle = [VINCULO[c.vinculo], SISTEMA[c.sistema], examen].filter(Boolean).join(' · ');\n  const fuente = /boe\\.es/.test(c.url || '') ? 'BOE' : /juntadeandalucia/.test(c.url || '') ? 'BOJA' : 'bases';\n  const enlace = c.url ? ` <a href=\"${esc(c.url)}\">${fuente}</a>` : '';\n  // Datos leídos por Ollama (orientativos: manda el PDF)\n  const euros = (n) => Number(n).toFixed(2).replace('.', ',').replace(',00', '');\n  const ia = [c.titulacion,\n    c.tasa == null ? null : Number(c.tasa) ? `tasa ${euros(c.tasa)} €` : 'sin tasa',\n    c.empadronamiento === true ? 'exige empadronamiento' : c.empadronamiento === false ? 'no pide empadronamiento' : null,\n  ].filter(Boolean).join(' · ');\n  const req = c.requisitos ? `\\n   Requisitos: ${esc(c.requisitos)}` : '';\n  const lineaIa = ia ? `\\n   ${esc(ia)}` : '';\n  return `• <b>${esc(c.puesto)}</b>${plazas} — ${esc(lugar)}${km}\\n   ${esc(detalle)}${lineaIa}${req}\\n   Plazo: ${esc(plazoTexto(c))}${enlace}`;\n};\n\nconst partes = [`📋 <b>Convocatorias Sevilla</b> · ${fechaCorta(hoy)}`];\n\nconst avisables = nuevas.filter((c) => !sinAviso.has(c.oficio));\nconst cerca = avisables.filter(dentro);\nconst lejos = avisables.filter((c) => !dentro(c));\nconst silenciadas = nuevas.filter((c) => sinAviso.has(c.oficio));\n\nif (cerca.length) partes.push(`🆕 <b>Nuevas (${cerca.length})</b>\\n` + cerca.map(linea).join('\\n\\n'));\n\nconst abrenAvisables = abren.filter((c) => !sinAviso.has(c.oficio) && dentro(c));\nif (abrenAvisables.length) partes.push(`🟢 <b>Abre el plazo (salió en el BOE)</b>\\n` + abrenAvisables.map(linea).join('\\n\\n'));\n\nconst cierranAvisables = cierran.filter((c) => !sinAviso.has(c.oficio) && dentro(c));\nif (cierranAvisables.length) partes.push(`⏰ <b>Cierran pronto</b>\\n` + cierranAvisables.map(linea).join('\\n\\n'));\n\nconst TIPO = { lista_provisional: 'Lista provisional', lista_definitiva: 'Lista definitiva / tribunal / fecha de examen',\n  resultado: 'Resultado', correccion: 'Corrección', nuevo_plazo: 'Nuevo plazo', convocatoria_boe: 'Anuncio en el BOE' };\nif (novedades.length) {\n  partes.push(`🔔 <b>Novedades de las que sigues</b>\\n` + novedades.map((n) =>\n    `• <b>${esc(n.puesto)}</b> (${esc(n.municipio)}): ${esc(TIPO[n.tipo] || n.tipo)} en el ${n.boletin}` +\n    (n.url ? ` <a href=\"${esc(n.url)}\">ver</a>` : '')).join('\\n'));\n}\n\nif (!cerca.length && !cierranAvisables.length && !abrenAvisables.length && !novedades.length) {\n  partes.push('Hoy no hay convocatorias nuevas de tu oficio.');\n}\n\nconst extra = [];\nif (lejos.length) extra.push(`↔️ Más lejos de tu límite: ${lejos.map((c) => `${esc(c.puesto)} (${esc(c.municipio)}, ${c.km} km)`).join('; ')}`);\nif (silenciadas.length) extra.push(`🔕 Sin aviso: ${silenciadas.length} de ${[...new Set(silenciadas.map((c) => c.oficio.replace('_', ' ')))].join(', ')} (en la pestaña)`);\nif (oep.length) extra.push(`📅 Próximamente: ${oep.length} oferta(s) de empleo público (${[...new Set(oep.map((o) => esc(o.organismo)))].join(', ')})`);\nif (extra.length) partes.push(extra.join('\\n'));\n\nconst res = (nodo) => { try { return $(nodo).first().json.resultado || {}; } catch (e) { return {}; } };\nconst boe = res('Guardar BOE'), boja = res('Guardar BOJA');\npartes.push(`<i>Leídos ${lectura.anuncios} anuncios de ${lectura.dias_leidos} boletín(es) del BOP` +\n  `; nuevos de Sevilla: ${boe.boe_nuevas ?? 0} en el BOE y ${boja.boja_nuevas ?? 0} en el BOJA.</i>`);\nconst avisos = [...lectura.avisos];\ntry { const e = $('Leer BOJA').first().json.error; if (e) avisos.push(e); } catch (e) { /* sin BOJA */ }\nif (avisos.length) partes.push('⚠️ ' + avisos.map(esc).join('\\n⚠️ '));\n\nreturn [{ json: { mensaje: partes.join('\\n\\n') } }];\n"
+   },
+   "name": "Mensaje",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    3740,
+    500
+   ],
+   "id": "9c9df791-56bb-5404-901c-7635131e7ec5"
+  },
+  {
+   "parameters": {
+    "chatId": "={{ $('Config').first().json.cfg.conv_telegram_chat_id }}",
+    "text": "={{ $json.mensaje }}",
+    "additionalFields": {
+     "parse_mode": "HTML",
+     "disable_web_page_preview": true,
+     "appendAttribution": false
+    }
+   },
+   "name": "Telegram",
+   "type": "n8n-nodes-base.telegram",
+   "typeVersion": 1.2,
+   "position": [
+    3960,
+    500
+   ],
+   "retryOnFail": true,
+   "maxTries": 3,
+   "waitBetweenTries": 5000,
+   "disabled": true,
+   "id": "a092182c-e869-516e-a27e-00914d46afdc"
+  }
+ ],
+ "connections": {
+  "Laborables 9:30": {
+   "main": [
+    [
+     {
+      "node": "Config",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Probar ahora": {
+   "main": [
+    [
+     {
+      "node": "Config",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Config": {
+   "main": [
+    [
+     {
+      "node": "Fechas",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Fechas": {
+   "main": [
+    [
+     {
+      "node": "BOP del día",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "BOP del día": {
+   "main": [
+    [
+     {
+      "node": "Clasificar",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Clasificar": {
+   "main": [
+    [
+     {
+      "node": "Guardar publicaciones",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Guardar publicaciones": {
+   "main": [
+    [
+     {
+      "node": "¿Convocatoria nueva?",
+      "type": "main",
+      "index": 0
+     },
+     {
+      "node": "Fechas BOE",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Fechas BOE": {
+   "main": [
+    [
+     {
+      "node": "Sumario BOE",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Sumario BOE": {
+   "main": [
+    [
+     {
+      "node": "Anuncios BOE Sevilla",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Anuncios BOE Sevilla": {
+   "main": [
+    [
+     {
+      "node": "Texto BOE",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Texto BOE": {
+   "main": [
+    [
+     {
+      "node": "Leer BOE",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Leer BOE": {
+   "main": [
+    [
+     {
+      "node": "Guardar BOE",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Guardar BOE": {
+   "main": [
+    [
+     {
+      "node": "Feed BOJA",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Feed BOJA": {
+   "main": [
+    [
+     {
+      "node": "Leer BOJA",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Leer BOJA": {
+   "main": [
+    [
+     {
+      "node": "Guardar BOJA",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Guardar BOJA": {
+   "main": [
+    [
+     {
+      "node": "Enlazar seguimiento",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Enlazar seguimiento": {
+   "main": [
+    [
+     {
+      "node": "Pendientes IA",
+      "type": "main",
+      "index": 0
+     },
+     {
+      "node": "Resumen",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Pendientes IA": {
+   "main": [
+    [
+     {
+      "node": "Pregunta IA",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Pregunta IA": {
+   "main": [
+    [
+     {
+      "node": "Ollama",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Ollama": {
+   "main": [
+    [
+     {
+      "node": "Respuesta IA",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Respuesta IA": {
+   "main": [
+    [
+     {
+      "node": "Guardar IA",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "¿Convocatoria nueva?": {
+   "main": [
+    [
+     {
+      "node": "Ficha del anuncio",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Ficha del anuncio": {
+   "main": [
+    [
+     {
+      "node": "Enlace PDF",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Enlace PDF": {
+   "main": [
+    [
+     {
+      "node": "¿Hay PDF?",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "¿Hay PDF?": {
+   "main": [
+    [
+     {
+      "node": "PDF de las bases",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "PDF de las bases": {
+   "main": [
+    [
+     {
+      "node": "Texto del PDF",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Texto del PDF": {
+   "main": [
+    [
+     {
+      "node": "Leer bases",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Leer bases": {
+   "main": [
+    [
+     {
+      "node": "Guardar plazo",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Resumen": {
+   "main": [
+    [
+     {
+      "node": "Mensaje",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Mensaje": {
+   "main": [
+    [
+     {
+      "node": "Telegram",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  }
+ },
+ "active": false,
+ "settings": {
+  "executionOrder": "v1",
+  "timezone": "Europe/Madrid"
+ },
+ "pinData": {}
+}

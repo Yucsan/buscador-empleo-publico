@@ -1,0 +1,14 @@
+# Secretos y datos locales (nunca a git)
+.env
+data/
+traspaso/
+
+# Locales de cada equipo
+.claude/
+*.lnk
+__pycache__/
+*.pyc
+~$*
+
+# Entorno virtual de Python
+.venv/
