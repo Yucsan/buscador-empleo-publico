@@ -1,5 +1,7 @@
 # Buscador de empleo local (n8n + PostgreSQL + FastAPI + Ollama)
 
+**[Read this README in English](README.en.md)**
+
 Sistema **local y gratuito** que reúne ofertas de empleo en un solo sitio:
 
 - **Convocatorias públicas de la provincia de Sevilla** (BOP, BOE y BOJA): bolsas y plazas de peón, limpieza,
