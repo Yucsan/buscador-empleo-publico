@@ -27,6 +27,8 @@ IMAP ───► │  └───┬───┘      └───────
 
 ---
 
+**[Try the demo in your browser](https://yucsan.github.io/buscador-empleo-publico/)** (simulated, with sample data; nothing to install).
+
 ## Screenshots
 
 Demo instance: real notices from official gazettes, with sample follow-up statuses. The interface is in Spanish.

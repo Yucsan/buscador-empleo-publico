@@ -12,3 +12,6 @@ __pycache__/
 
 # Entorno virtual de Python
 .venv/
+
+# Demo montada (se genera en GitHub Actions)
+demo/_site/

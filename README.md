@@ -26,6 +26,8 @@ IMAP ───► │  └───┬───┘      └───────
 
 ---
 
+**[Probar la demo en el navegador](https://yucsan.github.io/buscador-empleo-publico/)** (simulada, con datos de ejemplo; no instala nada).
+
 ## Capturas
 
 Instancia de demostración: anuncios reales de boletines oficiales, con estados de seguimiento de ejemplo.
