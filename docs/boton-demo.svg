@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="440" height="84" viewBox="0 0 440 84" role="img" aria-label="Probar la demo">
+  <rect x="2" y="2" width="436" height="80" rx="14" fill="#1a7f37" stroke="#4ac26b" stroke-width="3"/>
+  <path d="M36 26 L36 58 L62 42 Z" fill="#ffffff"/>
+  <text x="84" y="40" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="26" font-weight="700" fill="#ffffff">PROBAR LA DEMO</text>
+  <text x="84" y="64" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="15" fill="#d2f4da">En el navegador, sin instalar nada</text>
+</svg>

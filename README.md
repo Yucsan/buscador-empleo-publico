@@ -1,5 +1,10 @@
 # Buscador de empleo local (n8n + PostgreSQL + FastAPI + Ollama)
 
+<p align="center">
+  <a href="https://yucsan.github.io/buscador-empleo-publico/"><img src="docs/boton-demo.svg" width="440" alt="Probar la demo en el navegador"></a><br>
+  <sub>Demo simulada, con datos de ejemplo.</sub>
+</p>
+
 **[Read this README in English](README.en.md)**
 
 Sistema **local y gratuito** que reúne ofertas de empleo en un solo sitio:
@@ -25,8 +30,6 @@ IMAP ───► │  └───┬───┘      └───────
 ```
 
 ---
-
-**[Probar la demo en el navegador](https://yucsan.github.io/buscador-empleo-publico/)** (simulada, con datos de ejemplo; no instala nada).
 
 ## Capturas
 
