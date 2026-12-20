@@ -27,6 +27,24 @@ IMAP ───► │  └───┬───┘      └───────
 
 ---
 
+## Screenshots
+
+Demo instance: real notices from official gazettes, with sample follow-up statuses. The interface is in Spanish.
+
+**Job notices**: deadline in working days, distance, commuting cost and follow-up status.
+
+![Job notices tab with deadlines, distance and status](docs/capturas/convocatorias.png)
+
+**n8n workflow for job notices** (33 nodes): reads the three gazettes, fills in the details with a local LLM and sends the summary.
+
+![n8n workflow with the gazette, Ollama and Telegram branches](docs/capturas/flujo-n8n.png)
+
+**Settings**: filters and alerts, editable without touching code.
+
+![Settings tab](docs/capturas/configuracion.png)
+
+---
+
 ## 1. Requirements
 
 | What | What for | Required? |

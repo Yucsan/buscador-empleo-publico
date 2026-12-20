@@ -26,6 +26,24 @@ IMAP ───► │  └───┬───┘      └───────
 
 ---
 
+## Capturas
+
+Instancia de demostración: anuncios reales de boletines oficiales, con estados de seguimiento de ejemplo.
+
+**Convocatorias**: plazo en días hábiles, distancia, coste del trayecto y seguimiento.
+
+![Pestaña Convocatorias con plazos, distancia y estado de cada anuncio](docs/capturas/convocatorias.png)
+
+**Flujo de convocatorias en n8n** (33 nodos): lee BOP, BOE y BOJA, completa los datos con un LLM local y envía el resumen.
+
+![Flujo de n8n con las ramas de BOP, BOE, BOJA, Ollama y Telegram](docs/capturas/flujo-n8n.png)
+
+**Configuración**: filtros y avisos, editables sin tocar código.
+
+![Pestaña Configuración](docs/capturas/configuracion.png)
+
+---
+
 ## 1. Requisitos
 
 | Qué | Para qué | ¿Obligatorio? |
