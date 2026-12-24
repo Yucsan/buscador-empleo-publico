@@ -25,7 +25,7 @@
     if (recurso === 'config' && metodo === 'GET') {
       const filas = await original('config.json');
       filas.forEach((f) => { if (f.clave in cambios.config) f.valor = cambios.config[f.clave]; });
-      return json(filas);
+      return json(filas.filter((f) => f.clave.startsWith('conv_')));
     }
     if (recurso === 'convocatorias' && metodo === 'PATCH') {
       cambios.convocatorias[id] = { ...cambios.convocatorias[id], ...cuerpo };
