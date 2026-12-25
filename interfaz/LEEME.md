@@ -13,7 +13,8 @@ Lee y escribe en la misma base de datos que llena n8n.
   cerradas. Filtros por texto, oficio y límite de km. En cada tarjeta: km, minutos y coste del trayecto,
   plazo en días hábiles, datos leídos por la IA, enlaces a las bases y la sede, publicaciones en boletines,
   **estado** (se guarda al cambiarlo) y **notas** (se guardan al salir del cuadro). Abajo, "Próximamente" (OEP).
-- **LinkedIn**: pendiente.
+- **LinkedIn**: ofertas de las alertas, con estado, notas y descripción pegada a mano; "Buscar ahora", "Exportar .txt"
+  y, si hay `EVALUADOR_URL`, "Evaluar".
 - **Configuración**: todas las claves de la tabla `config`; cada una conserva su tipo (número, sí/no, texto, lista).
 
 ## Cambiar el código

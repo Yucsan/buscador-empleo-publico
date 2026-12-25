@@ -16,6 +16,23 @@
     const cambios = leer();
     cambios.convocatorias ||= {};
     cambios.config ||= {};
+    cambios.ofertas ||= {};
+
+    if (String(url).startsWith('/api/ofertas')) {
+      const ruta = String(url).split('?')[0].split('/')[3];
+      if (metodo === 'GET' && !ruta) {
+        const d = await original('ofertas.json');
+        d.ofertas.forEach((o) => Object.assign(o, cambios.ofertas[o.id]));
+        return json(d);
+      }
+      if (metodo === 'PATCH') {
+        const clave = decodeURIComponent(ruta);
+        cambios.ofertas[clave] = { ...cambios.ofertas[clave], ...cuerpo };
+        guardar(cambios);
+        return json({ id: clave });
+      }
+      return json({ mensaje: 'En la demo no se leen correos: las ofertas son de ejemplo.' });
+    }
 
     if (recurso === 'convocatorias' && metodo === 'GET') {
       const d = await original('convocatorias.json');

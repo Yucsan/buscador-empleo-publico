@@ -39,6 +39,7 @@ services:
       - db_data:/var/lib/postgresql/data
       - ./db/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
       - ./db/convocatorias.sql:/docker-entrypoint-initdb.d/02-convocatorias.sql:ro   # en una BD ya creada: aplicar a mano
+      - ./db/linkedin.sql:/docker-entrypoint-initdb.d/03-linkedin.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 10s
@@ -47,11 +48,15 @@ services:
   interfaz:
     build: ./interfaz
     restart: unless-stopped
-    env_file: .env                    # usuario y contraseña de la base de datos
+    env_file:
+      - .env                          # usuario y contraseña de la base de datos
+      - path: .env.correo             # IMAP_USUARIO / IMAP_CLAVE para "Buscar ahora" (opcional)
+        required: false
     environment:
       - TZ=Europe/Madrid
       - DB_HOST=postgres
       - DB_PORT=5432                  # puerto dentro de la red de Docker (no el del PC)
+      - EVALUADOR_URL=${EVALUADOR_URL:-}            # opcional; vacío = sin botón "Evaluar"
     ports:
       - "127.0.0.1:${PUERTO_INTERFAZ:-8080}:8080"   # http://localhost:8080 (solo este PC)
     volumes:

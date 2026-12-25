@@ -181,7 +181,7 @@ Run it by hand from PowerShell:
 docker compose exec -e N8N_RUNNERS_BROKER_PORT=5690 n8n n8n execute --id=ConvocatoriasSE1
 ```
 
-### 3.2 LinkedIn – Collect openings (3 nodes)
+### 3.2 LinkedIn – Collect openings (5 nodes)
 
 - **When:** every time an email arrives in the `LinkedIn-Empleos` IMAP folder (configurable in the generator).
 - **What it does:** the Code node ([n8n/extraer_ofertas_linkedin.js](n8n/extraer_ofertas_linkedin.js))
@@ -197,8 +197,19 @@ docker compose exec -e N8N_RUNNERS_BROKER_PORT=5690 n8n n8n execute --id=Convoca
 ## 4. Web interface (http://localhost:8080)
 
 FastAPI + build-free HTML/JS, in `interfaz/`. Tabs: **Convocatorias** (job calls: editable status and notes,
-filters by trade and km, "Upcoming" with the annual job offers), **LinkedIn** (not built yet) and
+filters by trade and km, "Upcoming" with the annual job offers), **LinkedIn** (see below) and
 **Configuración** (all the `config` keys). Details in **[interfaz/LEEME.md](interfaz/LEEME.md)** (in Spanish).
+
+### LinkedIn tab
+
+- Lists the openings received by email, with status, notes and filters. It never visits LinkedIn: to keep a job
+  description, copy it and paste it into the card.
+- **Buscar ahora** (search now): reads the mailbox immediately. Copy `.env.correo.example` to `.env.correo`, fill it
+  in and run `docker compose up -d interfaz`. The LinkedIn workflow must be published (it has a local webhook).
+- **Exportar .txt**: downloads the visible openings that have a description.
+- **Evaluar** (optional, hidden by default): with `EVALUADOR_URL` in `.env`, sends them to your own scoring service
+  (`POST /api/evaluar` with `{"texto": …}` and `GET /api/cola`). That service is not part of this repository.
+- On an existing database, apply `db/linkedin.sql` first (the command is in its header).
 
 ---
 
@@ -286,7 +297,6 @@ docker compose cp postgres:/tmp/backup.sql "data\backup_$(Get-Date -Format yyyyM
 
 ## 10. To do
 
-- LinkedIn tab in the web interface.
 - Wire `conv_hora_resumen` to the workflow's real schedule.
 - Fix the LinkedIn extractor on emails with shifted fields and accept recommendation emails ("New jobs similar
   to…", sender `jobs-noreply@linkedin.com`).

@@ -14,7 +14,7 @@ import json
 import re
 import uuid
 
-from generar_workflow_bop import CARPETA, NOMBRE_CRED_PG, credenciales_n8n
+from generar_workflow_bop import CARPETA, NOMBRE_CRED_PG, code, credenciales_n8n
 
 ID_FLUJO = 'LinkedInOfertas1'
 CARPETA_CORREO = 'LinkedIn-Empleos'      # etiqueta de Gmail (o carpeta IMAP) donde llegan las alertas
@@ -50,11 +50,22 @@ def main():
          'name': 'Guardar ofertas', 'type': 'n8n-nodes-base.postgres', 'typeVersion': 2.8, 'position': [440, 300],
          **cred('postgres', NOMBRE_CRED_PG)},
     ]
-    for n in nodos:
+    # Segunda entrada: el botón "Buscar ahora" de la interfaz envía aquí los correos.
+    boton = [
+        {'parameters': {'httpMethod': 'POST', 'path': 'linkedin-correos', 'options': {}},
+         'name': 'Buscar ahora', 'type': 'n8n-nodes-base.webhook', 'typeVersion': 2, 'position': [-224, 476],
+         'webhookId': 'linkedin-correos'},
+        code('Repartir correos', 'return $input.first().json.body.correos.map((json) => ({ json }));', [0, 476]),
+    ]
+    for n in nodos + boton:
         n['id'] = str(uuid.uuid5(uuid.NAMESPACE_URL, 'linkedin/' + n['name']))
 
     nombres = [n['name'] for n in nodos]
     conexiones = {a: {'main': [[{'node': b, 'type': 'main', 'index': 0}]]} for a, b in zip(nombres, nombres[1:])}
+
+    for a, b in (('Buscar ahora', 'Repartir correos'), ('Repartir correos', 'Extraer ofertas')):
+        conexiones[a] = {'main': [[{'node': b, 'type': 'main', 'index': 0}]]}
+    nodos += boton
 
     flujo = {'id': ID_FLUJO, 'name': 'LinkedIn – Recoger ofertas', 'nodes': nodos, 'connections': conexiones,
              'active': False, 'settings': {'executionOrder': 'v1', 'timezone': 'Europe/Madrid'}, 'pinData': {}}

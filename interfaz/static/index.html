@@ -29,10 +29,26 @@
     </section>
 
     <section id="tab-linkedin" class="tab" hidden>
-      <div class="vacio">
-        <h2>LinkedIn</h2>
-        <p>Esta pestaña llegará más adelante: aquí verás las ofertas de las alertas de LinkedIn que lee n8n.</p>
+      <div class="control">
+        <button id="li-buscar" class="guardar">Buscar ahora</button>
+        <button id="li-recargar" class="secundario">Actualizar lista</button>
+        <button id="li-evaluar" class="secundario" hidden>Evaluar</button>
+        <button id="li-exportar" class="secundario">Exportar .txt</button>
       </div>
+      <p id="li-mensaje" class="tenue" role="status"></p>
+      <div id="li-progreso" class="progreso" hidden>
+        <progress max="100" value="0" aria-label="Progreso de la evaluación"></progress>
+        <span class="tenue"></span>
+        <a href="http://127.0.0.1:8000/#/" target="_blank" rel="noopener">Ver el semáforo en el evaluador</a>
+      </div>
+      <div class="filtros">
+        <input id="li-texto" type="search" placeholder="Buscar puesto, empresa o texto…">
+        <select id="li-dias"><option value="7">Últimos 7 días</option><option value="30">Últimos 30 días</option><option value="0">Todas</option></select>
+        <label><input id="li-senior" type="checkbox" checked> Ocultar Senior, Lead…</label>
+        <label><input id="li-leidas" type="checkbox"> Solo con descripción</label>
+        <label><input id="li-descartadas" type="checkbox"> Ver descartadas</label>
+      </div>
+      <div id="ofertas"></div>
     </section>
 
     <section id="tab-config" class="tab" hidden>
@@ -43,5 +59,6 @@
 
   <div id="aviso" role="status" hidden></div>
   <script src="/static/app.js"></script>
+  <script src="/static/linkedin.js"></script>
 </body>
 </html>

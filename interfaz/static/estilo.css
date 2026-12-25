@@ -101,3 +101,12 @@ button.guardar:disabled { opacity: .4; cursor: default; }
 
 #aviso { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--texto);
   color: var(--panel); padding: 8px 16px; border-radius: 8px; font-size: 14px; }
+
+/* LinkedIn */
+.progreso { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; font-size: 14px; }
+.progreso[hidden] { display: none; }
+.progreso progress { width: 260px; accent-color: var(--acento); }
+.control { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+button.secundario { font: inherit; font-size: 14px; padding: 7px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--borde); background: var(--panel); color: var(--texto); }
+.tarjeta .cuerpo textarea.descripcion { width: 100%; margin-top: 8px; resize: vertical; font-size: 14px; }

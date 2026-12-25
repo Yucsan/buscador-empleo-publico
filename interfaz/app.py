@@ -16,6 +16,8 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel
 
+from linkedin import crear_rutas
+
 DSN = (f"host={os.getenv('DB_HOST', 'postgres')} port={os.getenv('DB_PORT', '5432')} "
        f"dbname={os.getenv('POSTGRES_DB')} user={os.getenv('POSTGRES_USER')} password={os.getenv('POSTGRES_PASSWORD')}")
 ESTATICOS = Path(__file__).parent / 'static'
@@ -120,6 +122,9 @@ def cambiar_config(clave: str, cambio: CambioConfig):
             raise HTTPException(400, f'Tipo distinto: antes era {json.dumps(viejo, ensure_ascii=False)}')
         return con.execute('UPDATE config SET valor = %s WHERE clave = %s RETURNING clave, valor',
                            (Jsonb(nuevo), clave)).fetchone()
+
+
+app.include_router(crear_rutas(bd))
 
 
 # ─── Página ──────────────────────────────────────────────────────

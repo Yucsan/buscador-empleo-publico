@@ -174,7 +174,7 @@ Lanzarlo a mano desde PowerShell:
 docker compose exec -e N8N_RUNNERS_BROKER_PORT=5690 n8n n8n execute --id=ConvocatoriasSE1
 ```
 
-### 3.2 LinkedIn – Recoger ofertas (3 nodos)
+### 3.2 LinkedIn – Recoger ofertas (5 nodos)
 
 - **Cuándo:** cada vez que llega un correo a la carpeta IMAP `LinkedIn-Empleos` (configurable en el generador).
 - **Qué hace:** el nodo Code ([n8n/extraer_ofertas_linkedin.js](n8n/extraer_ofertas_linkedin.js)) extrae las
@@ -183,6 +183,7 @@ docker compose exec -e N8N_RUNNERS_BROKER_PORT=5690 n8n n8n execute --id=Convoca
 - **Preparar el correo (ejemplo con Gmail):** crea alertas de empleo en LinkedIn con envío por correo, un filtro
   remitente `jobalerts-noreply@linkedin.com` → etiqueta `LinkedIn-Empleos`, activa IMAP y crea una contraseña
   de aplicación para la credencial "IMAP account".
+- El botón "Buscar ahora" de la interfaz entra por un webhook local (`linkedin-correos`) en el mismo flujo.
 - Nada de scraping ni de candidaturas automáticas: las candidaturas se hacen a mano.
 
 ---
@@ -190,8 +191,19 @@ docker compose exec -e N8N_RUNNERS_BROKER_PORT=5690 n8n n8n execute --id=Convoca
 ## 4. Interfaz (http://localhost:8080)
 
 FastAPI + HTML/JS sin compilación, en `interfaz/`. Pestañas **Convocatorias** (estado y notas editables,
-filtros por oficio y km, "Próximamente" con las OEP), **LinkedIn** (pendiente) y **Configuración** (todas las
+filtros por oficio y km, "Próximamente" con las OEP), **LinkedIn** (ver abajo) y **Configuración** (todas las
 claves de `config`). Detalles en **[interfaz/LEEME.md](interfaz/LEEME.md)**.
+
+### Pestaña LinkedIn
+
+- Lista las ofertas recibidas por correo, con estado, notas y filtros. No entra en LinkedIn: si quieres guardar
+  la descripción de una oferta, la copias y la pegas en su tarjeta.
+- **Buscar ahora:** recoge los correos al momento. Copia `.env.correo.example` como `.env.correo`, rellénalo y
+  ejecuta `docker compose up -d interfaz`. El flujo de LinkedIn tiene que estar publicado.
+- **Exportar .txt:** descarga las ofertas visibles que tengan descripción.
+- **Evaluar** (opcional, oculto por defecto): con `EVALUADOR_URL` en `.env` envía esas ofertas a un servicio propio
+  que las puntúe (`POST /api/evaluar` con `{"texto": …}` y `GET /api/cola`). El evaluador no está en este repositorio.
+- En una base de datos ya creada, aplica antes `db/linkedin.sql` (el comando está en su cabecera).
 
 ---
 
@@ -279,7 +291,6 @@ docker compose cp postgres:/tmp/backup.sql "data\backup_$(Get-Date -Format yyyyM
 
 ## 10. Pendiente
 
-- Pestaña LinkedIn en la interfaz.
 - Conectar `conv_hora_resumen` con el horario real del flujo.
 - Corregir el extractor de LinkedIn en correos con campos desplazados y admitir los correos de
   recomendaciones ("New jobs similar to…", remitente `jobs-noreply@linkedin.com`).

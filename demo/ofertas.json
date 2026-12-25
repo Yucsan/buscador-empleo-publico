@@ -1,0 +1,79 @@
+{
+ "ofertas": [
+  {
+   "id": "demo-1",
+   "titulo": "Desarrollador/a Java Junior",
+   "empresa": "Naranjal Software (ficticia)",
+   "ubicacion": "Sevilla",
+   "modalidad": "Híbrido",
+   "url": "https://example.com/oferta/1",
+   "alerta": "Java Developer",
+   "fecha_email": "2026-12-20T09:00:00+01:00",
+   "estado": "aprobada",
+   "notas": null,
+   "descripcion": "Buscamos una persona junior para nuestro equipo de producto.\n\nRequisitos\n- Java y Spring Boot\n- SQL\n- Git\n\nSe valora Angular.",
+   "eval_fecha": null
+  },
+  {
+   "id": "demo-2",
+   "titulo": "Junior Data Analyst",
+   "empresa": "Marisma Datos (ficticia)",
+   "ubicacion": "Spain",
+   "modalidad": "Remoto",
+   "url": "https://example.com/oferta/2",
+   "alerta": "Data Analyst",
+   "fecha_email": "2026-12-19T09:00:00+01:00",
+   "estado": "nueva",
+   "notas": null,
+   "descripcion": "We are looking for a junior analyst.\n\nRequirements\n- SQL and Python\n- Basic dashboards\n- English B2",
+   "eval_fecha": null
+  },
+  {
+   "id": "demo-3",
+   "titulo": "Full Stack Developer",
+   "empresa": "Torre Norte Labs (ficticia)",
+   "ubicacion": "Madrid",
+   "modalidad": "Híbrido",
+   "url": "https://example.com/oferta/3",
+   "alerta": "Full Stack Developer",
+   "fecha_email": "2026-12-19T09:00:00+01:00",
+   "estado": "nueva",
+   "notas": null,
+   "descripcion": null,
+   "eval_fecha": null
+  },
+  {
+   "id": "demo-4",
+   "titulo": "Senior Backend Engineer",
+   "empresa": "Azahar Cloud (ficticia)",
+   "ubicacion": "Málaga",
+   "modalidad": "Remoto",
+   "url": "https://example.com/oferta/4",
+   "alerta": "Java Developer",
+   "fecha_email": "2026-12-18T09:00:00+01:00",
+   "estado": "nueva",
+   "notas": null,
+   "descripcion": "Senior role. Five or more years of experience with distributed systems.",
+   "eval_fecha": null
+  }
+ ],
+ "estados": [
+  "nueva",
+  "aprobada",
+  "postulada",
+  "entrevista",
+  "rechazada",
+  "descartada"
+ ],
+ "excluidas": [
+  "Senior",
+  "Sr.",
+  "Lead",
+  "Principal",
+  "Staff",
+  "Head",
+  "Architect"
+ ],
+ "eval_max": 20,
+ "evaluador": false
+}

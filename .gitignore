@@ -1,3 +1,4 @@
+.env.correo
 # Secretos y datos locales (nunca a git)
 .env
 data/
