@@ -32,6 +32,28 @@ IMAP ───► │  └───┬───┘      └───────
 
 ---
 
+## With the job evaluator
+
+The LinkedIn tab can send openings to my **[job-to-CV evaluator](https://github.com/Yucsan/evaluador-ofertas-cv-publico)** (in Spanish), which compares them with a
+profile and rates them with a traffic light. Enable it with `EVALUADOR_URL=http://host.docker.internal:8000` in `.env`
+(then `docker compose up -d interfaz`), with the evaluator running on your PC.
+
+*Screenshots use made-up data.*
+
+![LinkedIn tab with the Evaluate button and progress bar](docs/capturas/linkedin-evaluar.png)
+
+![Evaluator results with traffic-light ratings](docs/capturas/evaluador-semaforo.png)
+
+![Reviewing an opening and its cover letter in the evaluator](docs/capturas/evaluador-revision.png)
+
+## Full version (private)
+
+This repository is the public version. I also use a private one with features I don't publish, out of respect for
+third-party terms of service and to protect my data: additional automations that complete the information of each
+opening.
+
+---
+
 ## Screenshots
 
 Demo instance: real notices from official gazettes, with sample follow-up statuses. The interface is in Spanish.
@@ -208,7 +230,7 @@ filters by trade and km, "Upcoming" with the annual job offers), **LinkedIn** (s
   in and run `docker compose up -d interfaz`. The LinkedIn workflow must be published (it has a local webhook).
 - **Exportar .txt**: downloads the visible openings that have a description.
 - **Evaluar** (optional, hidden by default): with `EVALUADOR_URL` in `.env`, sends them to your own scoring service
-  (`POST /api/evaluar` with `{"texto": …}` and `GET /api/cola`). That service is not part of this repository.
+  (`POST /api/evaluar` with `{"texto": …}` and `GET /api/cola`). My [evaluator](https://github.com/Yucsan/evaluador-ofertas-cv-publico) does this.
 - On an existing database, apply `db/linkedin.sql` first (the command is in its header).
 
 ---

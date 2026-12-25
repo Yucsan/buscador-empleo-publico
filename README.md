@@ -31,6 +31,28 @@ IMAP ───► │  └───┬───┘      └───────
 
 ---
 
+## Con el evaluador de ofertas
+
+La pestaña LinkedIn puede enviar las ofertas a mi **[Evaluador de ofertas contra el CV](https://github.com/Yucsan/evaluador-ofertas-cv-publico)**, que las compara con
+un perfil y las marca con un semáforo. Se activa con `EVALUADOR_URL=http://host.docker.internal:8000` en `.env`
+(y `docker compose up -d interfaz`), con el evaluador abierto en el PC.
+
+*Capturas con datos inventados.*
+
+![Pestaña LinkedIn con el botón Evaluar y la barra de progreso](docs/capturas/linkedin-evaluar.png)
+
+![Semáforo de resultados del evaluador](docs/capturas/evaluador-semaforo.png)
+
+![Revisión de una oferta con su carta en el evaluador](docs/capturas/evaluador-revision.png)
+
+## Versión completa (privada)
+
+Este repositorio es la versión pública. Uso además una versión privada con funciones que no publico, por respeto a
+las condiciones de servicios de terceros y para proteger mis datos: automatizaciones adicionales para completar la
+información de cada oferta.
+
+---
+
 ## Capturas
 
 Instancia de demostración: anuncios reales de boletines oficiales, con estados de seguimiento de ejemplo.
@@ -202,7 +224,7 @@ claves de `config`). Detalles en **[interfaz/LEEME.md](interfaz/LEEME.md)**.
   ejecuta `docker compose up -d interfaz`. El flujo de LinkedIn tiene que estar publicado.
 - **Exportar .txt:** descarga las ofertas visibles que tengan descripción.
 - **Evaluar** (opcional, oculto por defecto): con `EVALUADOR_URL` en `.env` envía esas ofertas a un servicio propio
-  que las puntúe (`POST /api/evaluar` con `{"texto": …}` y `GET /api/cola`). El evaluador no está en este repositorio.
+  que las puntúe (`POST /api/evaluar` con `{"texto": …}` y `GET /api/cola`). Sirve mi [evaluador](https://github.com/Yucsan/evaluador-ofertas-cv-publico).
 - En una base de datos ya creada, aplica antes `db/linkedin.sql` (el comando está en su cabecera).
 
 ---
